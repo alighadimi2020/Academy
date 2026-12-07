@@ -187,11 +187,16 @@ document.addEventListener("DOMContentLoaded", () => {
         try { data = JSON.parse(text); } catch {}
         if (data.guard) signupGuard = data.guard;
         if (!response.ok) {
+            let fallbackMsg = "درخواست معتبر نیست یا منقضی شده است؛ لطفاً اطلاعات را بررسی و دوباره تلاش کنید.";
             if (response.status === 403 && !data.detail) {
-                throw new Error("نشست امنیتی منقضی شده بود؛ لطفاً صفحه را تازه کنید.");
+                csrfToken = "";
+                fallbackMsg = "نشست امنیتی منقضی شده بود؛ لطفاً دوباره تلاش کنید یا صفحه را تازه کنید.";
+            } else if (response.status === 429 && !data.detail) {
+                fallbackMsg = "تعداد درخواست‌ها بیش از حد مجاز است؛ لطفاً کمی بعد دوباره تلاش کنید.";
             }
-            const err = new Error(data.detail || "ارتباط با سرور انجام نشد.");
+            const err = new Error(data.detail || fallbackMsg);
             err.data = data;
+            err.status = response.status;
             throw err;
         }
         return data;
@@ -225,15 +230,16 @@ document.addEventListener("DOMContentLoaded", () => {
         try {
             if (!signupGuard) await fetchGuard();
             registeredPhone = phone;
+            const currentGuard = signupGuard;
+            signupGuard = "";
             const resData = await post(API, {
                 full_name: fullName,
                 phone,
                 password,
                 password_confirm: passwordConfirm,
-                signup_guard: signupGuard,
+                signup_guard: currentGuard,
                 website,
             });
-            signupGuard = "";
 
             if (phoneBadge) phoneBadge.textContent = phone;
             showStep(2);
