@@ -11,9 +11,11 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_protect, ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
+from django.core.cache import cache
+
 from accounts.audit import record_event
 from accounts.models import User
-from accounts.sms import send_verification_code
+from accounts.sms import get_client_ip, hash_identifier
 from accounts.views import normalize_digits, valid_phone
 from .models import ConsultantApplication, ConsultantProfile, PendingConsultantRegistration
 from .resume_security import validate_and_save_resume
@@ -28,6 +30,23 @@ def _authenticated_role(request, allowed_roles: set[str]) -> bool:
 @require_POST
 @csrf_protect
 def start_consultant_registration(request):
+    client_ip = get_client_ip(request)
+    ip_hash = hash_identifier("consultant_reg", client_ip)
+    cache_key = f"consultant_reg_rl:{ip_hash}"
+    if cache.add(cache_key, 1, timeout=600):
+        req_count = 1
+    else:
+        try:
+            req_count = cache.incr(cache_key)
+        except ValueError:
+            cache.set(cache_key, 1, timeout=600)
+            req_count = 1
+    if req_count > 5:
+        record_event(request, "consultant.registration.rate_limited", "security", "denied")
+        return JsonResponse(
+            {"detail": "تعداد درخواست‌های ثبت‌نام مشاور بیش از حد مجاز است. لطفاً ۱۰ دقیقه دیگر تلاش کنید."},
+            status=429,
+        )
     try:
         full_name = str(request.POST.get("full_name", "")).strip()
         if not full_name:

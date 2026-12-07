@@ -141,7 +141,7 @@ class CustomUserAdmin(UserAdmin):
         ),
     )
 
-from .models import AuditEvent
+from .models import AuditEvent, LoginAttemptLog, PasswordResetOTP, SignupOTP, SignupSMSLog
 
 
 @admin.register(AuditEvent)
@@ -170,3 +170,60 @@ class AuditEventAdmin(admin.ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+class ReadOnlySecurityAdmin(admin.ModelAdmin):
+    actions = None
+
+    def has_module_permission(self, request):
+        return request.user.is_superuser
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.is_superuser
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(SignupSMSLog)
+class SignupSMSLogAdmin(ReadOnlySecurityAdmin):
+    list_display = ("created_at", "purpose", "phone", "ip_address", "succeeded", "provider_rec_id")
+    list_filter = ("purpose", "succeeded", "created_at")
+    search_fields = ("phone", "ip_address", "provider_rec_id", "ip_hash", "phone_hash")
+    date_hierarchy = "created_at"
+    readonly_fields = ("purpose", "phone", "ip_address", "ip_hash", "phone_hash", "provider_rec_id", "succeeded", "created_at")
+
+
+@admin.register(LoginAttemptLog)
+class LoginAttemptLogAdmin(ReadOnlySecurityAdmin):
+    list_display = ("created_at", "identifier", "user", "ip_address", "succeeded", "blocked_reason", "locked_until")
+    list_filter = ("succeeded", "blocked_reason", "created_at")
+    search_fields = ("identifier", "ip_address", "user__phone", "user__full_name")
+    date_hierarchy = "created_at"
+    list_select_related = ("user",)
+    readonly_fields = ("identifier", "identifier_hash", "user", "ip_hash", "ip_address", "succeeded", "blocked_reason", "locked_until", "created_at")
+
+
+@admin.register(SignupOTP)
+class SignupOTPAdmin(ReadOnlySecurityAdmin):
+    list_display = ("created_at", "phone", "full_name", "ip_address", "attempts", "last_sent_at", "expires_at", "consumed_at")
+    list_filter = ("created_at", "consumed_at")
+    search_fields = ("phone", "full_name", "ip_address")
+    exclude = ("code_hash", "password_hash")
+    readonly_fields = ("token", "phone", "full_name", "national_id", "parent_phone", "grade", "major", "gender", "email", "ip_hash", "ip_address", "attempts", "last_sent_at", "expires_at", "consumed_at", "created_at")
+
+
+@admin.register(PasswordResetOTP)
+class PasswordResetOTPAdmin(ReadOnlySecurityAdmin):
+    list_display = ("created_at", "phone", "user", "ip_address", "attempts", "verified_at", "consumed_at", "expires_at")
+    list_filter = ("created_at", "verified_at", "consumed_at")
+    search_fields = ("phone", "ip_address", "user__phone")
+    list_select_related = ("user",)
+    exclude = ("code_hash",)
+    readonly_fields = ("token", "user", "phone", "ip_hash", "ip_address", "attempts", "last_sent_at", "expires_at", "verified_at", "consumed_at", "created_at")

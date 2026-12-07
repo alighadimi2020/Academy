@@ -1,9 +1,12 @@
 import json
 import secrets
+import uuid
 from datetime import timedelta
 
 from django.contrib.auth import authenticate, login as auth_login, logout as auth_logout
-from django.contrib.auth.hashers import check_password, make_password
+from django.contrib.auth.hashers import make_password
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.conf import settings
@@ -18,19 +21,35 @@ def _add_no_cache_headers(response):
     response["Pragma"] = "no-cache"
     response["Expires"] = "0"
     return response
-from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes
-from rest_framework.permissions import AllowAny
-from rest_framework.response import Response
 
-from .models import PendingRegistration, User
+
+from .models import PasswordResetOTP, SignupOTP, SignupSMSLog, User
 from .audit import record_event
-from .sms import send_verification_code
+from .sms import (
+    SMSDeliveryError,
+    check_login_lockout,
+    clear_login_lockout,
+    deliver_reserved_otp,
+    format_duration_persian,
+    get_client_ip,
+    hash_identifier,
+    issue_signup_guard,
+    normalize_iranian_mobile,
+    normalize_login_identifier,
+    otp_cooldown_remaining,
+    record_login_attempt,
+    reserve_signup_sms_slot,
+    valid_ip,
+    verify_and_consume_signup_guard,
+    verify_otp_code,
+)
 
 
 GRADE_VALUES = {str(grade) for grade in range(2, 13)} | {"graduate"}
 MAJOR_VALUES = {"math", "experimental", "humanities", "technical"}
 MAJOR_GRADES = {"10", "11", "12", "graduate"}
+SIGNUP_OTP_SESSION_KEY = "signup_otp_token"
+RESET_OTP_SESSION_KEY = "password_reset_otp_token"
 
 
 def normalize_digits(value):
@@ -42,17 +61,104 @@ def valid_phone(value, required=True):
     value = normalize_digits(value)
     if not value and not required:
         return value
-    if len(value) != 11 or not value.startswith("09") or not value.isdigit():
-        raise ValueError("شماره موبایل باید ۱۱ رقم و با ۰۹ شروع شود.")
-    return value
+    return normalize_iranian_mobile(value)
 
 
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def start_registration(request):
-    data = request.data
+def _json_payload(request):
+    try:
+        data = json.loads(request.body or b"{}")
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise ValueError("فرمت درخواست نامعتبر است.") from exc
     if not isinstance(data, dict):
-        return Response({"detail": "اطلاعات ثبت‌نام معتبر نیست."}, status=status.HTTP_400_BAD_REQUEST)
+        raise ValueError("اطلاعات ارسالی نامعتبر است.")
+    return data
+
+
+def _validate_strong_password(password: str, password_confirm: str = None, user=None):
+    if len(password or "") < 8:
+        raise ValueError("رمز عبور باید حداقل ۸ کاراکتر باشد.")
+    if password_confirm is not None and password != password_confirm:
+        raise ValueError("تکرار رمز عبور با رمز عبور یکسان نیست.")
+    if password.isdigit():
+        raise ValueError("رمز عبور نمی‌تواند صرفاً عددی باشد؛ از ترکیب حروف و عدد استفاده کنید.")
+    try:
+        validate_password(password, user=user)
+    except DjangoValidationError as exc:
+        msg = " ".join(exc.messages)
+        if "common" in msg.lower():
+            raise ValueError("این رمز عبور بیش از حد ساده و رایج است؛ رمز قوی‌تری انتخاب کنید.") from exc
+        if "similar" in msg.lower():
+            raise ValueError("رمز عبور نباید مشابه نام یا شماره موبایل شما باشد.") from exc
+        if "numeric" in msg.lower():
+            raise ValueError("رمز عبور نمی‌تواند صرفاً عددی باشد.") from exc
+        raise ValueError("رمز عبور انتخاب‌شده امنیت کافی ندارد؛ رمز قوی‌تری وارد کنید.") from exc
+
+
+def _active_otp_from_session(request, session_key, model_cls):
+    raw_token = request.session.get(session_key)
+    if not raw_token:
+        return None
+    try:
+        parsed_token = uuid.UUID(str(raw_token))
+    except (ValueError, TypeError):
+        request.session.pop(session_key, None)
+        return None
+    qs = model_cls.objects.filter(token=parsed_token, consumed_at__isnull=True)
+    if hasattr(model_cls, "user"):
+        qs = qs.select_related("user")
+    otp = qs.first()
+    if otp is None:
+        request.session.pop(session_key, None)
+    return otp
+
+
+def _guard_and_honeypot_check(request, data, now):
+    if str(data.get("website", "")).strip():
+        return _add_no_cache_headers(JsonResponse({
+            "detail": "ارسال فرم نامعتبر تشخیص داده شد. لطفاً صفحه را تازه کنید.",
+            "guard": issue_signup_guard(request, now=now),
+        }, status=400))
+    ok_guard, guard_err = verify_and_consume_signup_guard(request, str(data.get("signup_guard", "")), now=now)
+    if not ok_guard:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": guard_err,
+            "guard": issue_signup_guard(request, now=now),
+        }, status=400))
+    return None
+
+
+@require_GET
+@never_cache
+@ensure_csrf_cookie
+def issue_auth_guard(request):
+    from django.middleware.csrf import get_token
+    response = JsonResponse({
+        "guard": issue_signup_guard(request),
+        "csrfToken": get_token(request),
+    })
+    return _add_no_cache_headers(response)
+
+
+@require_POST
+@never_cache
+@csrf_protect
+def start_registration(request):
+    now = timezone.now()
+    client_ip = get_client_ip(request)
+    ip_hash = hash_identifier("ip", client_ip)
+
+    try:
+        data = _json_payload(request)
+    except ValueError as err:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": str(err),
+            "guard": issue_signup_guard(request, now=now),
+        }, status=400))
+
+    guard_err_response = _guard_and_honeypot_check(request, data, now)
+    if guard_err_response is not None:
+        return guard_err_response
+
     try:
         full_name = str(data.get("full_name", "")).strip()
         if not full_name:
@@ -62,7 +168,6 @@ def start_registration(request):
 
         phone = valid_phone(data.get("phone"))
 
-        # Optional fields (can be completed later in student profile)
         grade = str(data.get("grade", "")).strip()
         if grade and grade not in GRADE_VALUES:
             raise ValueError("پایه تحصیلی معتبر نیست.")
@@ -90,104 +195,243 @@ def start_registration(request):
             raise ValueError("شماره دانش‌آموز و والد نباید یکسان باشد.")
 
         raw_password = str(data.get("password", ""))
-        if raw_password and len(raw_password) < 8:
-            raise ValueError("رمز عبور باید حداقل ۸ کاراکتر باشد.")
-        password = raw_password if raw_password else phone
+        password_confirm = data.get("password_confirm")
+        _validate_strong_password(
+            raw_password,
+            str(password_confirm) if password_confirm is not None else None,
+        )
     except ValueError as error:
-        return Response({"detail": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+        return _add_no_cache_headers(JsonResponse({
+            "detail": str(error),
+            "guard": issue_signup_guard(request, now=now),
+        }, status=400))
 
     if User.objects.filter(phone=phone).exists():
-        return Response({"detail": "با این شماره موبایل قبلاً حساب ساخته شده است. لطفاً وارد شوید."}, status=status.HTTP_409_CONFLICT)
+        return _add_no_cache_headers(JsonResponse({
+            "detail": "با این شماره موبایل قبلاً حساب ساخته شده است. لطفاً وارد شوید.",
+        }, status=409))
 
-    code = f"{secrets.randbelow(900000) + 100000}"
-    expires_at = timezone.now() + timedelta(minutes=15)
-
-    try:
-        send_verification_code(phone, code)
-    except Exception:
-        pass
-
-    PendingRegistration.objects.update_or_create(
+    phone_hash = hash_identifier("phone", phone)
+    allowed, err_msg, remaining, is_daily, log_entry = reserve_signup_sms_slot(
+        ip_hash,
+        phone_hash,
+        now=now,
+        purpose=SignupSMSLog.Purpose.SIGNUP,
         phone=phone,
-        defaults={
-            "full_name": full_name,
-            "national_id": national_id,
-            "parent_phone": parent_phone,
-            "grade": grade,
-            "major": major,
-            "gender": gender,
-            "password_hash": make_password(password),
-            "verification_code_hash": make_password(code),
-            "expires_at": expires_at,
-            "attempts": 0,
-        },
+        ip_address=client_ip,
     )
+    if not allowed:
+        record_event(request, "auth.otp.rate_limited", "security", "denied", subject=f"phone-ends-{phone[-4:]}", details={"purpose": "signup", "daily": is_daily})
+        return _add_no_cache_headers(JsonResponse({
+            "detail": err_msg,
+            "remaining_seconds": remaining,
+            "is_daily_limit": is_daily,
+            "guard": issue_signup_guard(request, now=now),
+        }, status=429))
 
-    return Response(
-        {
-            "ok": True,
-            "detail": "کد تایید ارسال شد.",
-            "phone": phone,
-        },
-        status=status.HTTP_200_OK,
+    otp_token = uuid.uuid4()
+    try:
+        _, code_hash = deliver_reserved_otp(log_entry, phone, otp_token)
+    except SMSDeliveryError as exc:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": str(exc),
+            "guard": issue_signup_guard(request, now=now),
+        }, status=503))
+
+    clean_ip = valid_ip(client_ip) if client_ip and client_ip != "unknown" else None
+    expiry_seconds = int(getattr(settings, "SIGNUP_OTP_EXPIRY_SECONDS", 300) or 300)
+    cooldown_seconds = int(getattr(settings, "SIGNUP_OTP_COOLDOWN_SECONDS", 120) or 120)
+
+    otp = SignupOTP.objects.create(
+        token=otp_token,
+        phone=phone,
+        code_hash=code_hash,
+        full_name=full_name,
+        national_id=national_id,
+        parent_phone=parent_phone,
+        grade=grade,
+        major=major,
+        gender=gender,
+        email=email,
+        password_hash=make_password(raw_password),
+        ip_hash=ip_hash,
+        ip_address=clean_ip,
+        last_sent_at=now,
+        expires_at=now + timedelta(seconds=expiry_seconds),
     )
+    request.session[SIGNUP_OTP_SESSION_KEY] = str(otp.token)
+    record_event(request, "auth.otp.sent", "auth", "success", subject=f"phone-ends-{phone[-4:]}", details={"purpose": "signup"})
+
+    return _add_no_cache_headers(JsonResponse({
+        "ok": True,
+        "detail": f"کد تایید ۶ رقمی به شماره {phone} پیامک شد.",
+        "phone": phone,
+        "cooldown_seconds": cooldown_seconds,
+        "expires_in": expiry_seconds,
+    }, status=200))
 
 
-@api_view(["POST"])
-@permission_classes([AllowAny])
-def verify_registration(request):
-    if not isinstance(request.data, dict):
-        return Response({"detail": "اطلاعات تایید معتبر نیست."}, status=status.HTTP_400_BAD_REQUEST)
-    phone = normalize_digits(request.data.get("phone", ""))
-    code = normalize_digits(request.data.get("code", ""))
-    if not phone:
-        return Response({"detail": "شماره موبایل الزامی است."}, status=status.HTTP_400_BAD_REQUEST)
+@require_POST
+@never_cache
+@csrf_protect
+def resend_registration_otp(request):
+    now = timezone.now()
+    client_ip = get_client_ip(request)
+    ip_hash = hash_identifier("ip", client_ip)
+    otp = _active_otp_from_session(request, SIGNUP_OTP_SESSION_KEY, SignupOTP)
+    if otp is None:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": "نشست کد تایید یافت نشد یا منقضی شده است. لطفاً دوباره ثبت‌نام را شروع کنید.",
+        }, status=404))
+
+    rem = otp_cooldown_remaining(otp, ip_hash, now=now)
+    if rem > 0:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": f"تا پایان ۲ دقیقه ({rem} ثانیه باقی‌مانده) امکان ارسال مجدد کد وجود ندارد.",
+            "remaining_seconds": rem,
+            "is_daily_limit": False,
+        }, status=429))
+
+    phone_hash = hash_identifier("phone", otp.phone)
+    allowed, err_msg, remaining, is_daily, log_entry = reserve_signup_sms_slot(
+        ip_hash,
+        phone_hash,
+        now=now,
+        purpose=SignupSMSLog.Purpose.SIGNUP,
+        phone=otp.phone,
+        ip_address=client_ip,
+    )
+    if not allowed:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": err_msg,
+            "remaining_seconds": remaining,
+            "is_daily_limit": is_daily,
+        }, status=429))
 
     try:
-        pending = PendingRegistration.objects.get(phone=phone)
-    except PendingRegistration.DoesNotExist:
-        existing = User.objects.filter(phone=phone).first()
-        if existing and existing.is_active:
-            request.session.flush()
-            auth_login(request, existing)
-            return Response({
-                "ok": True,
-                "detail": "وارد حساب کاربری شدید.",
-                "redirect_url": "student.html#profile",
-            }, status=status.HTTP_200_OK)
-        return Response({"detail": "درخواست ثبت‌نام پیدا نشد؛ لطفاً دوباره ثبت‌نام را شروع کنید."}, status=status.HTTP_404_NOT_FOUND)
+        _, code_hash = deliver_reserved_otp(log_entry, otp.phone, otp.token)
+    except SMSDeliveryError as exc:
+        return _add_no_cache_headers(JsonResponse({"detail": str(exc)}, status=503))
 
-    # Note: As requested, SMS gateway is currently pending, so clicking confirm passes verification
+    expiry_seconds = int(getattr(settings, "SIGNUP_OTP_EXPIRY_SECONDS", 300) or 300)
+    cooldown_seconds = int(getattr(settings, "SIGNUP_OTP_COOLDOWN_SECONDS", 120) or 120)
+    otp.code_hash = code_hash
+    otp.attempts = 0
+    otp.last_sent_at = now
+    otp.expires_at = now + timedelta(seconds=expiry_seconds)
+    otp.save(update_fields=["code_hash", "attempts", "last_sent_at", "expires_at"])
+    record_event(request, "auth.otp.resent", "auth", "success", subject=f"phone-ends-{otp.phone[-4:]}", details={"purpose": "signup"})
+
+    return _add_no_cache_headers(JsonResponse({
+        "ok": True,
+        "detail": f"کد تایید جدید به شماره {otp.phone} ارسال شد.",
+        "phone": otp.phone,
+        "cooldown_seconds": cooldown_seconds,
+        "expires_in": expiry_seconds,
+    }, status=200))
+
+
+@require_POST
+@never_cache
+@csrf_protect
+def verify_registration(request):
+    now = timezone.now()
+    try:
+        data = _json_payload(request)
+        phone = valid_phone(data.get("phone"))
+        code = normalize_digits(data.get("code", ""))
+        if not code or len(code) != 6 or not code.isdigit():
+            raise ValueError("کد تایید ۶ رقمی را به صورت صحیح وارد کنید.")
+    except ValueError as err:
+        return _add_no_cache_headers(JsonResponse({"detail": str(err)}, status=400))
+
+    otp = _active_otp_from_session(request, SIGNUP_OTP_SESSION_KEY, SignupOTP)
+    if otp is None or otp.phone != phone:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": "درخواست ثبت‌نام معتبر در این نشست یافت نشد؛ لطفاً دوباره ثبت‌نام را شروع کنید.",
+        }, status=404))
+
+    max_attempts = int(getattr(settings, "SIGNUP_OTP_MAX_VERIFY_ATTEMPTS", 10) or 10)
+
     try:
         with transaction.atomic():
+            locked_otp = SignupOTP.objects.select_for_update().filter(
+                pk=otp.pk,
+                consumed_at__isnull=True,
+            ).first()
+            if not locked_otp:
+                request.session.pop(SIGNUP_OTP_SESSION_KEY, None)
+                return _add_no_cache_headers(JsonResponse({
+                    "detail": "این کد تایید قبلاً استفاده شده یا منقضی شده است.",
+                }, status=404))
+
+            if now > locked_otp.expires_at:
+                return _add_no_cache_headers(JsonResponse({
+                    "detail": "مدت اعتبار این کد تمام شده است. لطفاً کد جدید دریافت کنید.",
+                }, status=400))
+
+            if locked_otp.attempts >= max_attempts:
+                return _add_no_cache_headers(JsonResponse({
+                    "detail": "تعداد تلاش‌های اشتباه به حد مجاز رسید. لطفاً پس از پایان ۲ دقیقه کد جدید بگیرید.",
+                }, status=429))
+
+            if not verify_otp_code(locked_otp.token, locked_otp.phone, code, locked_otp.code_hash):
+                locked_otp.attempts += 1
+                locked_otp.save(update_fields=["attempts"])
+                record_event(request, "auth.otp.verify_failed", "auth", "denied", subject=f"phone-ends-{locked_otp.phone[-4:]}", details={"purpose": "signup", "attempts": locked_otp.attempts})
+                if locked_otp.attempts >= max_attempts:
+                    return _add_no_cache_headers(JsonResponse({
+                        "detail": "کد واردشده نادرست است و تعداد تلاش‌ها تمام شد. لطفاً کد جدید دریافت کنید.",
+                    }, status=429))
+                rem_tries = max_attempts - locked_otp.attempts
+                return _add_no_cache_headers(JsonResponse({
+                    "detail": f"کد تایید نادرست است. ({rem_tries} تلاش باقی‌مانده)",
+                }, status=400))
+
+            if User.objects.filter(phone=locked_otp.phone).exists():
+                return _add_no_cache_headers(JsonResponse({
+                    "detail": "با این شماره موبایل قبلاً حساب ساخته شده است. لطفاً وارد شوید.",
+                }, status=409))
+
             user = User(
-                phone=pending.phone,
-                full_name=pending.full_name,
-                national_id=pending.national_id,
-                parent_phone=pending.parent_phone,
-                grade=pending.grade,
-                major=pending.major,
-                gender=pending.gender,
+                phone=locked_otp.phone,
+                full_name=locked_otp.full_name,
+                national_id=locked_otp.national_id,
+                parent_phone=locked_otp.parent_phone,
+                grade=locked_otp.grade,
+                major=locked_otp.major,
+                gender=locked_otp.gender,
+                email=locked_otp.email,
                 role="student",
                 is_active=True,
-                password=pending.password_hash,
+                password=locked_otp.password_hash,
             )
             user.save()
-            pending.delete()
+            locked_otp.consumed_at = now
+            locked_otp.save(update_fields=["consumed_at"])
+            request.session.pop(SIGNUP_OTP_SESSION_KEY, None)
             request.session.flush()
             auth_login(request, user)
-            record_event(request, "auth.registration.succeeded", "users", "success", subject=f"user:{user.pk}", details={"target_user_id": user.pk, "role": user.role})
+            record_event(
+                request,
+                "auth.registration.succeeded",
+                "users",
+                "success",
+                subject=f"user:{user.pk}",
+                details={"target_user_id": user.pk, "role": user.role},
+            )
     except IntegrityError:
-        return Response({"detail": "با این شماره موبایل قبلاً حساب ساخته شده است."}, status=status.HTTP_409_CONFLICT)
+        return _add_no_cache_headers(JsonResponse({
+            "detail": "با این شماره موبایل قبلاً حساب ساخته شده است.",
+        }, status=409))
 
-    return Response(
-        {
-            "ok": True,
-            "detail": "ثبت‌نام با موفقیت انجام شد و وارد حساب کاربری شدید.",
-            "redirect_url": "student.html#profile",
-        },
-        status=status.HTTP_201_CREATED,
-    )
+    from django.middleware.csrf import get_token
+    return _add_no_cache_headers(JsonResponse({
+        "ok": True,
+        "detail": "ثبت‌نام با موفقیت انجام شد و وارد حساب کاربری شدید.",
+        "redirect_url": "student.html#profile",
+        "csrfToken": get_token(request),
+    }, status=201))
 
 
 def custom_csrf_failure(request, reason=""):
@@ -215,6 +459,10 @@ def csrf_token(request):
 @ensure_csrf_cookie
 @csrf_protect
 def login_user(request):
+    now = timezone.now()
+    client_ip = get_client_ip(request)
+    ip_hash = hash_identifier("ip", client_ip)
+
     try:
         data = json.loads(request.body or b"{}")
         if not isinstance(data, dict):
@@ -227,10 +475,7 @@ def login_user(request):
 
         if "@" in identifier:
             matched_user = User.objects.filter(email__iexact=identifier).first()
-            if matched_user:
-                phone = matched_user.phone
-            else:
-                phone = identifier
+            phone = matched_user.phone if matched_user else identifier
         else:
             matched_user = User.objects.filter(phone__iexact=identifier).first()
             if not matched_user:
@@ -244,16 +489,47 @@ def login_user(request):
                     phone = identifier
     except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
         record_event(request, "auth.login.invalid_request", "auth", "denied", details={"reason": "invalid_login_payload"})
-        response = JsonResponse({"detail": "نام کاربری، شماره موبایل، ایمیل یا رمز عبور نادرست است."}, status=400)
-        return _add_no_cache_headers(response)
+        return _add_no_cache_headers(JsonResponse({"detail": "نام کاربری، شماره موبایل، ایمیل یا رمز عبور نادرست است."}, status=400))
+
+    norm_ident = normalize_login_identifier(identifier)
+    ident_hash = hash_identifier("login_ident", norm_ident)
+    is_locked, rem_secs, _ = check_login_lockout(ip_hash, ident_hash, now=now)
+    if is_locked:
+        record_login_attempt(norm_ident, client_ip, succeeded=False, user=matched_user, blocked_reason="rate_limited", now=now)
+        rem_text = format_duration_persian(rem_secs)
+        record_event(request, "auth.login.rate_limited", "security", "denied", subject=f"id-ends-{norm_ident[-4:]}")
+        return _add_no_cache_headers(JsonResponse({
+            "detail": (
+                f"تعداد تلاش‌های ورود بیش از حد مجاز (۸ بار در ۲ دقیقه) بوده است. "
+                f"تا {rem_text} دیگر امکان تلاش مجدد ندارید؛ در صورت فراموشی از «رمز عبور را فراموش کرده‌اید؟» استفاده کنید."
+            ),
+            "locked": True,
+            "remaining_seconds": rem_secs,
+        }, status=429))
 
     user = authenticate(request, phone=phone, password=password)
     if user is None or not user.is_active:
+        locked_now, lock_secs, attempts_left = record_login_attempt(
+            norm_ident, client_ip, succeeded=False, user=matched_user, now=now
+        )
         masked = phone[-4:] if len(phone) >= 4 else phone
         record_event(request, "auth.login.failed", "auth", "denied", subject=f"id-ends-{masked}", details={"reason": "invalid_credentials"})
-        response = JsonResponse({"detail": "شماره موبایل/ایمیل یا رمز عبور نادرست است."}, status=401)
-        return _add_no_cache_headers(response)
+        if locked_now:
+            rem_text = format_duration_persian(lock_secs)
+            return _add_no_cache_headers(JsonResponse({
+                "detail": (
+                    f"۸ تلاش ناموفق در ۲ دقیقه ثبت شد. تا {rem_text} امکان تلاش مجدد ندارید؛ "
+                    "لطفاً از گزینه «رمز عبور را فراموش کرده‌اید؟» استفاده کنید."
+                ),
+                "locked": True,
+                "remaining_seconds": lock_secs,
+            }, status=429))
+        return _add_no_cache_headers(JsonResponse({
+            "detail": "شماره موبایل/ایمیل یا رمز عبور نادرست است.",
+            "attempts_left": attempts_left,
+        }, status=401))
 
+    record_login_attempt(norm_ident, client_ip, succeeded=True, user=user, now=now)
     request.session.flush()
     auth_login(request, user)
     record_event(request, "auth.login.succeeded", "auth", "success", subject=user.phone, details={"role": user.role})
@@ -265,6 +541,276 @@ def login_user(request):
         "csrfToken": get_token(request),
     })
     return _add_no_cache_headers(response)
+
+
+@require_POST
+@never_cache
+@csrf_protect
+def password_reset_start(request):
+    now = timezone.now()
+    client_ip = get_client_ip(request)
+    ip_hash = hash_identifier("ip", client_ip)
+
+    try:
+        data = _json_payload(request)
+    except ValueError as err:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": str(err),
+            "guard": issue_signup_guard(request, now=now),
+        }, status=400))
+
+    guard_err_response = _guard_and_honeypot_check(request, data, now)
+    if guard_err_response is not None:
+        return guard_err_response
+
+    try:
+        phone = valid_phone(data.get("phone"))
+    except ValueError as err:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": str(err),
+            "guard": issue_signup_guard(request, now=now),
+        }, status=400))
+
+    target_user = User.objects.filter(phone=phone, is_active=True).first()
+    if target_user is None:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": "حساب فعالی با این شماره موبایل پیدا نشد.",
+            "guard": issue_signup_guard(request, now=now),
+        }, status=404))
+
+    if target_user.is_staff or target_user.is_superuser or target_user.role in {"manager", "admin"}:
+        record_event(request, "auth.password_reset.staff_blocked", "security", "denied", subject=f"user:{target_user.pk}")
+        return _add_no_cache_headers(JsonResponse({
+            "detail": "بازیابی رمز عبور مدیران از طریق پیامک غیرفعال است.",
+            "guard": issue_signup_guard(request, now=now),
+        }, status=403))
+
+    phone_hash = hash_identifier("phone", phone)
+    allowed, err_msg, remaining, is_daily, log_entry = reserve_signup_sms_slot(
+        ip_hash,
+        phone_hash,
+        now=now,
+        purpose=SignupSMSLog.Purpose.PASSWORD_RESET,
+        phone=phone,
+        ip_address=client_ip,
+    )
+    if not allowed:
+        record_event(request, "auth.otp.rate_limited", "security", "denied", subject=f"phone-ends-{phone[-4:]}", details={"purpose": "password_reset", "daily": is_daily})
+        return _add_no_cache_headers(JsonResponse({
+            "detail": err_msg,
+            "remaining_seconds": remaining,
+            "is_daily_limit": is_daily,
+            "guard": issue_signup_guard(request, now=now),
+        }, status=429))
+
+    otp_token = uuid.uuid4()
+    try:
+        _, code_hash = deliver_reserved_otp(log_entry, phone, otp_token)
+    except SMSDeliveryError as exc:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": str(exc),
+            "guard": issue_signup_guard(request, now=now),
+        }, status=503))
+
+    clean_ip = valid_ip(client_ip) if client_ip and client_ip != "unknown" else None
+    expiry_seconds = int(getattr(settings, "SIGNUP_OTP_EXPIRY_SECONDS", 300) or 300)
+    cooldown_seconds = int(getattr(settings, "SIGNUP_OTP_COOLDOWN_SECONDS", 120) or 120)
+
+    reset_otp = PasswordResetOTP.objects.create(
+        token=otp_token,
+        user=target_user,
+        phone=phone,
+        code_hash=code_hash,
+        ip_hash=ip_hash,
+        ip_address=clean_ip,
+        last_sent_at=now,
+        expires_at=now + timedelta(seconds=expiry_seconds),
+    )
+    request.session[RESET_OTP_SESSION_KEY] = str(reset_otp.token)
+    record_event(request, "auth.password_reset.otp_sent", "auth", "success", subject=f"user:{target_user.pk}")
+
+    return _add_no_cache_headers(JsonResponse({
+        "ok": True,
+        "detail": f"کد بازیابی ۶ رقمی به شماره {phone} پیامک شد.",
+        "phone": phone,
+        "cooldown_seconds": cooldown_seconds,
+        "expires_in": expiry_seconds,
+    }, status=200))
+
+
+@require_POST
+@never_cache
+@csrf_protect
+def password_reset_resend(request):
+    now = timezone.now()
+    client_ip = get_client_ip(request)
+    ip_hash = hash_identifier("ip", client_ip)
+    reset_otp = _active_otp_from_session(request, RESET_OTP_SESSION_KEY, PasswordResetOTP)
+    if reset_otp is None or reset_otp.verified_at is not None:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": "نشست بازیابی رمز یافت نشد یا کد قبلاً تایید شده است.",
+        }, status=404))
+
+    rem = otp_cooldown_remaining(reset_otp, ip_hash, now=now)
+    if rem > 0:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": f"تا پایان ۲ دقیقه ({rem} ثانیه باقی‌مانده) امکان ارسال مجدد کد وجود ندارد.",
+            "remaining_seconds": rem,
+            "is_daily_limit": False,
+        }, status=429))
+
+    phone_hash = hash_identifier("phone", reset_otp.phone)
+    allowed, err_msg, remaining, is_daily, log_entry = reserve_signup_sms_slot(
+        ip_hash,
+        phone_hash,
+        now=now,
+        purpose=SignupSMSLog.Purpose.PASSWORD_RESET,
+        phone=reset_otp.phone,
+        ip_address=client_ip,
+    )
+    if not allowed:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": err_msg,
+            "remaining_seconds": remaining,
+            "is_daily_limit": is_daily,
+        }, status=429))
+
+    try:
+        _, code_hash = deliver_reserved_otp(log_entry, reset_otp.phone, reset_otp.token)
+    except SMSDeliveryError as exc:
+        return _add_no_cache_headers(JsonResponse({"detail": str(exc)}, status=503))
+
+    expiry_seconds = int(getattr(settings, "SIGNUP_OTP_EXPIRY_SECONDS", 300) or 300)
+    cooldown_seconds = int(getattr(settings, "SIGNUP_OTP_COOLDOWN_SECONDS", 120) or 120)
+    reset_otp.code_hash = code_hash
+    reset_otp.attempts = 0
+    reset_otp.last_sent_at = now
+    reset_otp.expires_at = now + timedelta(seconds=expiry_seconds)
+    reset_otp.save(update_fields=["code_hash", "attempts", "last_sent_at", "expires_at"])
+
+    return _add_no_cache_headers(JsonResponse({
+        "ok": True,
+        "detail": f"کد بازیابی جدید به شماره {reset_otp.phone} ارسال شد.",
+        "phone": reset_otp.phone,
+        "cooldown_seconds": cooldown_seconds,
+        "expires_in": expiry_seconds,
+    }, status=200))
+
+
+@require_POST
+@never_cache
+@csrf_protect
+def password_reset_verify(request):
+    now = timezone.now()
+    try:
+        data = _json_payload(request)
+        code = normalize_digits(data.get("code", ""))
+        if not code or len(code) != 6 or not code.isdigit():
+            raise ValueError("کد تایید ۶ رقمی را وارد کنید.")
+    except ValueError as err:
+        return _add_no_cache_headers(JsonResponse({"detail": str(err)}, status=400))
+
+    reset_otp = _active_otp_from_session(request, RESET_OTP_SESSION_KEY, PasswordResetOTP)
+    if reset_otp is None:
+        return _add_no_cache_headers(JsonResponse({
+            "detail": "نشست بازیابی رمز یافت نشد یا منقضی شده است.",
+        }, status=404))
+
+    max_attempts = int(getattr(settings, "SIGNUP_OTP_MAX_VERIFY_ATTEMPTS", 10) or 10)
+
+    with transaction.atomic():
+        locked_otp = (
+            PasswordResetOTP.objects.select_for_update()
+            .select_related("user")
+            .filter(pk=reset_otp.pk, consumed_at__isnull=True)
+            .first()
+        )
+        if not locked_otp:
+            request.session.pop(RESET_OTP_SESSION_KEY, None)
+            return _add_no_cache_headers(JsonResponse({"detail": "نشست بازیابی رمز معتبر نیست."}, status=404))
+
+        if locked_otp.verified_at is not None and now <= locked_otp.expires_at:
+            return _add_no_cache_headers(JsonResponse({"ok": True, "detail": "کد تایید قبلاً بررسی شده است؛ رمز جدید را وارد کنید."}))
+
+        if now > locked_otp.expires_at:
+            return _add_no_cache_headers(JsonResponse({"detail": "مدت اعتبار این کد تمام شده است. لطفاً کد جدید بگیرید."}, status=400))
+
+        if locked_otp.attempts >= max_attempts:
+            return _add_no_cache_headers(JsonResponse({"detail": "تعداد تلاش‌های اشتباه به حد مجاز رسید. لطفاً کد جدید بگیرید."}, status=429))
+
+        if not verify_otp_code(locked_otp.token, locked_otp.phone, code, locked_otp.code_hash):
+            locked_otp.attempts += 1
+            locked_otp.save(update_fields=["attempts"])
+            if locked_otp.attempts >= max_attempts:
+                return _add_no_cache_headers(JsonResponse({"detail": "تعداد تلاش‌های اشتباه تمام شد. لطفاً کد جدید دریافت کنید."}, status=429))
+            rem_tries = max_attempts - locked_otp.attempts
+            return _add_no_cache_headers(JsonResponse({"detail": f"کد بازیابی واردشده اشتباه است. ({rem_tries} تلاش باقی‌مانده)"}, status=400))
+
+        locked_otp.verified_at = now
+        locked_otp.expires_at = now + timedelta(minutes=10)
+        locked_otp.save(update_fields=["verified_at", "expires_at"])
+
+    return _add_no_cache_headers(JsonResponse({
+        "ok": True,
+        "detail": "شماره موبایل تایید شد! اکنون رمز عبور جدید خود را تعیین کنید.",
+    }))
+
+
+@require_POST
+@never_cache
+@csrf_protect
+def password_reset_confirm(request):
+    now = timezone.now()
+    client_ip = get_client_ip(request)
+    ip_hash = hash_identifier("ip", client_ip)
+
+    try:
+        data = _json_payload(request)
+        new_password = str(data.get("new_password", ""))
+        new_password_confirm = str(data.get("new_password_confirm", ""))
+    except ValueError as err:
+        return _add_no_cache_headers(JsonResponse({"detail": str(err)}, status=400))
+
+    reset_otp = _active_otp_from_session(request, RESET_OTP_SESSION_KEY, PasswordResetOTP)
+    if reset_otp is None or reset_otp.verified_at is None or now > reset_otp.expires_at:
+        if reset_otp and now > reset_otp.expires_at:
+            request.session.pop(RESET_OTP_SESSION_KEY, None)
+        return _add_no_cache_headers(JsonResponse({
+            "detail": "مهلت تغییر رمز به پایان رسیده یا کد هنوز تایید نشده است. لطفاً دوباره اقدام کنید.",
+        }, status=400))
+
+    with transaction.atomic():
+        locked_otp = (
+            PasswordResetOTP.objects.select_for_update()
+            .select_related("user")
+            .filter(pk=reset_otp.pk, consumed_at__isnull=True, verified_at__isnull=False)
+            .first()
+        )
+        if not locked_otp or now > locked_otp.expires_at:
+            request.session.pop(RESET_OTP_SESSION_KEY, None)
+            return _add_no_cache_headers(JsonResponse({"detail": "نشست تغییر رمز منقضی شده است."}, status=400))
+
+        target_user = locked_otp.user
+        if target_user.is_staff or target_user.is_superuser or target_user.role in {"manager", "admin"}:
+            return _add_no_cache_headers(JsonResponse({"detail": "بازیابی رمز عبور مدیران غیرفعال است."}, status=403))
+
+        try:
+            _validate_strong_password(new_password, new_password_confirm, user=target_user)
+        except ValueError as err:
+            return _add_no_cache_headers(JsonResponse({"detail": str(err)}, status=400))
+
+        target_user.set_password(new_password)
+        target_user.save(update_fields=["password"])
+        locked_otp.consumed_at = now
+        locked_otp.save(update_fields=["consumed_at"])
+        clear_login_lockout(locked_otp.phone, ip_hash, now=now)
+        request.session.pop(RESET_OTP_SESSION_KEY, None)
+        record_event(request, "auth.password_reset.succeeded", "auth", "success", subject=f"user:{target_user.pk}")
+
+    return _add_no_cache_headers(JsonResponse({
+        "ok": True,
+        "detail": "رمز عبور جدید با موفقیت ثبت شد! اکنون می‌توانید با رمز جدید وارد شوید.",
+    }))
 
 
 @require_GET

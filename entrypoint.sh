@@ -8,11 +8,11 @@ echo "Checking database connectivity..."
 python -c '
 import os, time, sys, psycopg
 
-host = os.getenv("DB_HOST", "127.0.0.1")
+host = os.getenv("DB_HOST", "db")
 port = int(os.getenv("DB_PORT", "5432"))
-user = os.getenv("DB_USER", "postgres")
+user = os.getenv("DB_USER", "paye_user")
 password = os.getenv("DB_PASSWORD", "")
-dbname = os.getenv("DB_NAME", "postgres")
+dbname = os.getenv("DB_NAME", "paye_academy")
 
 max_attempts = 30
 for i in range(1, max_attempts + 1):
@@ -36,14 +36,25 @@ print("[ERROR] Could not connect to PostgreSQL within timeout period.")
 sys.exit(1)
 '
 
-# Only run migrations & collectstatic once from web container, not from bot worker
-if [ "$1" = "gunicorn" ]; then
-    echo "Running database migrations..."
-    python manage.py migrate --noinput
+# Determine whether this container starts gunicorn (web node)
+IS_WEB=false
+for arg in "$@"; do
+    case "$arg" in
+        *gunicorn*) IS_WEB=true ;;
+    esac
+done
 
-    echo "Collecting static files..."
-    python manage.py collectstatic --noinput
+if [ "$IS_WEB" = "true" ]; then
+    if [ "${RUN_MIGRATIONS:-true}" != "false" ]; then
+        echo "Running database migrations..."
+        python manage.py migrate --noinput
+    fi
+
+    if [ "${COLLECT_STATIC:-true}" != "false" ]; then
+        echo "Collecting static files..."
+        python manage.py collectstatic --noinput
+    fi
 fi
 
-echo "Starting command: $@"
+echo "Starting command: $*"
 exec "$@"

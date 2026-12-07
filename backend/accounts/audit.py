@@ -2,6 +2,7 @@ import ipaddress
 import logging
 
 from .models import AuditEvent
+from .sms import get_client_ip, valid_ip
 
 logger = logging.getLogger(__name__)
 
@@ -9,11 +10,8 @@ logger = logging.getLogger(__name__)
 def record_event(request, action, category, outcome, *, subject="", details=None):
     """Store a compact audit record. Never pass passwords, tokens, message text, or file content."""
     try:
-        raw_ip = request.META.get("REMOTE_ADDR", "")
-        try:
-            ip = str(ipaddress.ip_address(raw_ip)) if raw_ip else None
-        except ValueError:
-            ip = None
+        raw_ip = get_client_ip(request)
+        ip = valid_ip(raw_ip) if raw_ip and raw_ip != "unknown" else None
         actor = getattr(request, "user", None)
         if not getattr(actor, "is_authenticated", False):
             actor = None

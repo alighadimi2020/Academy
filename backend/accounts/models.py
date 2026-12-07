@@ -1,3 +1,5 @@
+import uuid
+
 from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.conf import settings
 from django.db import models
@@ -109,3 +111,117 @@ class AuditEvent(models.Model):
 
     def __str__(self):
         return f"{self.action} · {self.created_at:%Y-%m-%d %H:%M:%S}"
+
+
+class SignupOTP(models.Model):
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    phone = models.CharField("شماره موبایل", max_length=15, db_index=True)
+    code_hash = models.CharField(max_length=128)
+    full_name = models.CharField("نام و نام خانوادگی", max_length=100)
+    national_id = models.CharField(max_length=20, blank=True, default="")
+    parent_phone = models.CharField(max_length=11, blank=True, default="")
+    grade = models.CharField(max_length=10, blank=True, default="")
+    major = models.CharField(max_length=20, blank=True, default="")
+    gender = models.CharField(max_length=10, blank=True, default="")
+    email = models.CharField(max_length=100, blank=True, default="")
+    password_hash = models.CharField(max_length=256)
+    ip_hash = models.CharField(max_length=64, db_index=True)
+    ip_address = models.GenericIPAddressField("آدرس IP", null=True, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    last_sent_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created_at", "-id")
+        verbose_name = "کد تایید ثبت‌نام"
+        verbose_name_plural = "کدهای تایید ثبت‌نام"
+
+    def __str__(self):
+        return f"OTP {self.phone} ({self.created_at:%Y-%m-%d %H:%M})"
+
+
+class SignupSMSLog(models.Model):
+    class Purpose(models.TextChoices):
+        SIGNUP = "signup", "ثبت‌نام"
+        PASSWORD_RESET = "password_reset", "فراموشی رمز عبور"
+        LOGIN = "login", "ورود پیامکی"
+
+    purpose = models.CharField(
+        "نوع درخواست",
+        max_length=20,
+        choices=Purpose.choices,
+        default=Purpose.SIGNUP,
+        db_index=True,
+    )
+    phone = models.CharField("شماره موبایل", max_length=20, blank=True, default="", db_index=True)
+    ip_address = models.GenericIPAddressField("آدرس IP", null=True, blank=True)
+    ip_hash = models.CharField(max_length=64, db_index=True)
+    phone_hash = models.CharField(max_length=64, db_index=True)
+    provider_rec_id = models.CharField("شناسه پیگیری پیامک", max_length=64, blank=True)
+    succeeded = models.BooleanField("ارسال موفق", default=True)
+    created_at = models.DateTimeField("زمان ارسال", auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ("-created_at", "-id")
+        verbose_name = "گزارش پیامک احراز هویت"
+        verbose_name_plural = "گزارش پیامک‌های احراز هویت"
+
+    def __str__(self):
+        return f"SMS {self.purpose} {self.phone or '-'} ({'OK' if self.succeeded else 'ERR'})"
+
+
+class PasswordResetOTP(models.Model):
+    token = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="password_reset_otps")
+    phone = models.CharField("شماره موبایل", max_length=15, db_index=True)
+    code_hash = models.CharField(max_length=128)
+    ip_hash = models.CharField(max_length=64, db_index=True)
+    ip_address = models.GenericIPAddressField("آدرس IP", null=True, blank=True)
+    attempts = models.PositiveSmallIntegerField(default=0)
+    last_sent_at = models.DateTimeField()
+    expires_at = models.DateTimeField()
+    verified_at = models.DateTimeField(null=True, blank=True)
+    consumed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-created_at", "-id")
+        verbose_name = "کد بازیابی رمز عبور"
+        verbose_name_plural = "کدهای بازیابی رمز عبور"
+
+    def __str__(self):
+        return f"ResetOTP {self.phone} ({self.created_at:%Y-%m-%d %H:%M})"
+
+
+class LoginAttemptLog(models.Model):
+    identifier = models.CharField("شناسه ورودی (موبایل / نام کاربری)", max_length=150, db_index=True)
+    identifier_hash = models.CharField(max_length=64, db_index=True)
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="login_attempt_logs",
+        verbose_name="کاربر",
+    )
+    ip_hash = models.CharField(max_length=64, db_index=True)
+    ip_address = models.GenericIPAddressField("آدرس IP", null=True, blank=True)
+    succeeded = models.BooleanField("موفق", default=False, db_index=True)
+    blocked_reason = models.CharField("دلیل مسدودی", max_length=120, blank=True)
+    locked_until = models.DateTimeField("قفل‌شده تا", null=True, blank=True, db_index=True)
+    created_at = models.DateTimeField("زمان تلاش", auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ("-created_at", "-id")
+        indexes = [
+            models.Index(fields=("ip_hash", "succeeded", "created_at"), name="login_ip_stat_time_idx"),
+            models.Index(fields=("identifier_hash", "succeeded", "created_at"), name="login_id_stat_time_idx"),
+        ]
+        verbose_name = "گزارش تلاش ورود"
+        verbose_name_plural = "گزارش تلاش‌های ورود"
+
+    def __str__(self):
+        status = "OK" if self.succeeded else ("BLOCKED" if self.blocked_reason else "FAIL")
+        return f"Login {status} {self.identifier} ({self.created_at:%Y-%m-%d %H:%M})"
