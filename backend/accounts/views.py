@@ -1,4 +1,5 @@
 import json
+import re
 import secrets
 import uuid
 from datetime import timedelta
@@ -50,6 +51,21 @@ MAJOR_VALUES = {"math", "experimental", "humanities", "technical"}
 MAJOR_GRADES = {"10", "11", "12", "graduate"}
 SIGNUP_OTP_SESSION_KEY = "signup_otp_token"
 RESET_OTP_SESSION_KEY = "password_reset_otp_token"
+_XSS_DANGEROUS_RE = re.compile(r"(<|>|javascript:|vbscript:|data\s*:\s*text/html|on\w+\s*=)", re.IGNORECASE)
+
+
+def _validate_plain_text(value, field_label: str, max_len: int = 100, required: bool = False) -> str:
+    raw = str(value or "")
+    cleaned = "".join(ch for ch in raw if ord(ch) >= 32 or ch in "\n\r\t").strip()
+    if not cleaned:
+        if required:
+            raise ValueError(f"{field_label} را وارد کنید.")
+        return ""
+    if len(cleaned) > max_len:
+        raise ValueError(f"{field_label} حداکثر {max_len} کاراکتر است.")
+    if _XSS_DANGEROUS_RE.search(cleaned):
+        raise ValueError(f"مقدار «{field_label}» شامل کاراکترهای غیرمجاز است.")
+    return cleaned
 
 
 def normalize_digits(value):
@@ -160,11 +176,7 @@ def start_registration(request):
         return guard_err_response
 
     try:
-        full_name = str(data.get("full_name", "")).strip()
-        if not full_name:
-            raise ValueError("نام و نام خانوادگی را وارد کنید.")
-        if len(full_name) > 100:
-            raise ValueError("نام و نام خانوادگی حداکثر ۱۰۰ کاراکتر است.")
+        full_name = _validate_plain_text(data.get("full_name", ""), "نام و نام خانوادگی", max_len=100, required=True)
 
         phone = valid_phone(data.get("phone"))
 
@@ -182,11 +194,9 @@ def start_registration(request):
         if gender not in {"", "female", "male"}:
             raise ValueError("جنسیت انتخاب‌شده معتبر نیست.")
 
-        national_id = normalize_digits(data.get("national_id", ""))
-        if national_id and len(national_id) > 20:
-            raise ValueError("کد ملی حداکثر ۲۰ کاراکتر است.")
+        national_id = _validate_plain_text(normalize_digits(data.get("national_id", "")), "کد ملی", max_len=20, required=False)
 
-        email = str(data.get("email", "")).strip().lower()[:100]
+        email = _validate_plain_text(str(data.get("email", "")).strip().lower(), "ایمیل", max_len=100, required=False)
         if email and ("@" not in email or "." not in email):
             raise ValueError("فرمت ایمیل نامعتبر است.")
 
@@ -573,8 +583,15 @@ def password_reset_start(request):
 
     target_user = User.objects.filter(phone=phone, is_active=True).first()
     if target_user is None:
+        record_event(
+            request,
+            "auth.password_reset.unregistered_phone",
+            "auth",
+            "denied",
+            subject=f"phone-ends-{phone[-4:]}",
+        )
         return _add_no_cache_headers(JsonResponse({
-            "detail": "حساب فعالی با این شماره موبایل پیدا نشد.",
+            "detail": "حساب فعالی با این شماره موبایل پیدا نشد. ابتدا باید در سامانه ثبت‌نام کنید.",
             "guard": issue_signup_guard(request, now=now),
         }, status=404))
 
@@ -939,13 +956,10 @@ def update_student_profile(request):
     errors = {}
 
     if "full_name" in data:
-        full_name = str(data.get("full_name", "")).strip()
-        if not full_name:
-            errors["full_name"] = "نام و نام خانوادگی الزامی است."
-        elif len(full_name) > 100:
-            errors["full_name"] = "حداکثر ۱۰۰ کاراکتر مجاز است."
-        else:
-            user.full_name = full_name
+        try:
+            user.full_name = _validate_plain_text(data.get("full_name", ""), "نام و نام خانوادگی", max_len=100, required=True)
+        except ValueError as err:
+            errors["full_name"] = str(err)
 
     if "grade" in data:
         grade = str(data.get("grade", "")).strip()
@@ -988,18 +1002,20 @@ def update_student_profile(request):
             user.parent_phone = ""
 
     if "national_id" in data:
-        national_id = normalize_digits(data.get("national_id", ""))
-        if national_id and len(national_id) > 20:
-            errors["national_id"] = "کد ملی حداکثر ۲۰ رقم است."
-        else:
-            user.national_id = national_id
+        try:
+            user.national_id = _validate_plain_text(normalize_digits(data.get("national_id", "")), "کد ملی", max_len=20, required=False)
+        except ValueError as err:
+            errors["national_id"] = str(err)
 
     if "email" in data:
-        email = str(data.get("email", "")).strip().lower()[:100]
-        if email and ("@" not in email or "." not in email):
-            errors["email"] = "فرمت ایمیل نامعتبر است."
-        else:
-            user.email = email
+        try:
+            email = _validate_plain_text(str(data.get("email", "")).strip().lower(), "ایمیل", max_len=100, required=False)
+            if email and ("@" not in email or "." not in email):
+                errors["email"] = "فرمت ایمیل نامعتبر است."
+            else:
+                user.email = email
+        except ValueError as err:
+            errors["email"] = str(err)
 
     if errors:
         return JsonResponse({"detail": "برخی از اطلاعات وارد شده نامعتبر هستند.", "errors": errors}, status=400)
@@ -1039,20 +1055,32 @@ def manager_user_list(request):
     if role not in {"student", "consultant"}:
         return _add_no_cache_headers(JsonResponse({"detail": "نوع فهرست معتبر نیست."}, status=400))
     query = request.GET.get("q", "").strip()[:100]
-    users = User.objects.filter(role=role).order_by("full_name", "id")
+    status_filter = request.GET.get("status", "all").strip().lower()
+    users = User.objects.filter(role=role).order_by("-date_joined", "id")
     if query:
         from django.db.models import Q
-        users = users.filter(Q(full_name__icontains=query) | Q(phone__icontains=query))
+        users = users.filter(
+            Q(full_name__icontains=query)
+            | Q(phone__icontains=query)
+            | Q(parent_phone__icontains=query)
+            | Q(national_id__icontains=query)
+            | Q(email__icontains=query)
+        )
     grade_labels = dict(User.GRADE_CHOICES)
     major_labels = dict(User.MAJOR_CHOICES)
+    gender_labels = dict(User.GENDER_CHOICES)
     users_slice = list(users[:500])
     results = []
 
     assignment_map = {}
     consultant_student_counts = {}
+    unverified_signups = []
+    summary = {}
 
     if role == "student":
         from consultations.models import ConsultationRequest
+        from .registration_status import get_student_profile_status, get_unverified_signup_status
+
         student_ids = [u.id for u in users_slice]
         active_requests = ConsultationRequest.objects.filter(
             student_id__in=student_ids,
@@ -1065,6 +1093,52 @@ def manager_user_list(request):
                     "assigned_consultant_name": req.assigned_consultant.user.full_name or req.assigned_consultant.user.phone,
                     "assigned_request_id": req.id,
                 }
+
+        registered_phones = set(User.objects.values_list("phone", flat=True))
+        otp_qs = SignupOTP.objects.filter(consumed_at__isnull=True).exclude(phone__in=registered_phones).order_by("-created_at", "-id")
+        if query:
+            from django.db.models import Q
+            otp_qs = otp_qs.filter(
+                Q(full_name__icontains=query)
+                | Q(phone__icontains=query)
+                | Q(parent_phone__icontains=query)
+                | Q(national_id__icontains=query)
+                | Q(email__icontains=query)
+            )
+        seen_otp_phones = {}
+        otp_counts = {}
+        for otp in otp_qs[:500]:
+            otp_counts[otp.phone] = otp_counts.get(otp.phone, 0) + 1
+            if otp.phone not in seen_otp_phones:
+                seen_otp_phones[otp.phone] = otp
+
+        for phone_key, otp in seen_otp_phones.items():
+            otp_status = get_unverified_signup_status(otp)
+            unverified_signups.append({
+                "id": f"otp-{otp.id}",
+                "otp_id": otp.id,
+                "full_name": otp.full_name or "بدون نام",
+                "phone": otp.phone,
+                "role": "unverified_signup",
+                "is_active": False,
+                "is_unverified_signup": True,
+                "date_joined": otp.created_at.isoformat() if otp.created_at else None,
+                "created_at": otp.created_at.isoformat() if otp.created_at else None,
+                "expires_at": otp.expires_at.isoformat() if otp.expires_at else None,
+                "attempts": otp.attempts,
+                "otp_requests_count": otp_counts.get(phone_key, 1),
+                "ip_address": otp.ip_address or "",
+                "grade": otp.grade,
+                "grade_label": grade_labels.get(otp.grade, "ثبت نشده"),
+                "major": otp.major,
+                "major_label": major_labels.get(otp.major, "ثبت نشده"),
+                "gender": otp.gender,
+                "gender_label": gender_labels.get(otp.gender, "ثبت نشده"),
+                "parent_phone": otp.parent_phone,
+                "national_id": otp.national_id,
+                "email": otp.email,
+                **otp_status,
+            })
     elif role == "consultant":
         from consultations.models import ConsultationRequest
         from django.db.models import Count
@@ -1083,24 +1157,60 @@ def manager_user_list(request):
             "phone": user.phone,
             "role": user.role,
             "is_active": user.is_active,
+            "is_unverified_signup": False,
             "date_joined": user.date_joined.isoformat() if user.date_joined else None,
+            "last_login": user.last_login.isoformat() if user.last_login else None,
         }
         if role == "student":
             assign_info = assignment_map.get(user.id, {})
+            profile_status = get_student_profile_status(user)
             item.update({
                 "grade": user.grade,
                 "grade_label": grade_labels.get(user.grade, "ثبت نشده"),
-                "major_label": major_labels.get(user.major, ""),
+                "major": user.major,
+                "major_label": major_labels.get(user.major, "ثبت نشده"),
+                "gender": user.gender,
+                "gender_label": gender_labels.get(user.gender, "ثبت نشده"),
                 "parent_phone": user.parent_phone,
+                "national_id": user.national_id,
+                "email": user.email,
                 "assigned_consultant_id": assign_info.get("assigned_consultant_id"),
                 "assigned_consultant_name": assign_info.get("assigned_consultant_name"),
                 "assigned_request_id": assign_info.get("assigned_request_id"),
+                **profile_status,
             })
         elif role == "consultant":
             item["assigned_students_count"] = consultant_student_counts.get(user.id, 0)
 
         results.append(item)
-    return _add_no_cache_headers(JsonResponse({"results": results, "count": len(results)}))
+
+    if role == "student":
+        complete_count = sum(1 for item in results if item.get("registration_status") == "complete")
+        incomplete_profile_count = sum(1 for item in results if item.get("registration_status") == "incomplete_profile")
+        unverified_otp_count = len(unverified_signups)
+        summary = {
+            "total_registered": len(results),
+            "complete_count": complete_count,
+            "incomplete_profile_count": incomplete_profile_count,
+            "unverified_otp_count": unverified_otp_count,
+            "total_incomplete_count": incomplete_profile_count + unverified_otp_count,
+        }
+        if status_filter == "complete":
+            results = [item for item in results if item.get("registration_status") == "complete"]
+            unverified_signups = []
+        elif status_filter == "incomplete_profile":
+            results = [item for item in results if item.get("registration_status") == "incomplete_profile"]
+            unverified_signups = []
+        elif status_filter == "unverified_otp":
+            results = []
+        elif status_filter == "incomplete":
+            results = [item for item in results if item.get("registration_status") == "incomplete_profile"]
+
+    payload = {"results": results, "count": len(results)}
+    if role == "student":
+        payload["unverified_signups"] = unverified_signups
+        payload["summary"] = summary
+    return _add_no_cache_headers(JsonResponse(payload))
 
 
 @require_http_methods(["GET", "POST"])
@@ -1249,17 +1359,12 @@ def manager_create_consultant(request):
         return JsonResponse({"detail": "دسترسی فقط مخصوص مدیر مجموعه است."}, status=403)
 
     try:
-        data = json.loads(request.body or b"{}")
-        full_name = str(data.get("full_name", "")).strip()
+        data = _json_payload(request)
+        full_name = _validate_plain_text(data.get("full_name", ""), "نام و نام خانوادگی مشاور", max_len=100, required=True)
         raw_phone = str(data.get("phone", "")).strip()
         password = str(data.get("password", "")).strip()
-    except (ValueError, json.JSONDecodeError):
-        return JsonResponse({"detail": "اطلاعات ارسالی نامعتبر است."}, status=400)
-
-    if not full_name:
-        return JsonResponse({"detail": "نام و نام خانوادگی مشاور الزامی است."}, status=400)
-    if len(full_name) > 100:
-        return JsonResponse({"detail": "نام و نام خانوادگی نمی‌تواند بیش از ۱۰۰ کاراکتر باشد."}, status=400)
+    except ValueError as err:
+        return JsonResponse({"detail": str(err)}, status=400)
 
     try:
         phone = valid_phone(raw_phone)
@@ -1534,20 +1639,15 @@ def manager_create_student(request):
         return JsonResponse({"detail": "دسترسی فقط مخصوص مدیر مجموعه است."}, status=403)
 
     try:
-        data = json.loads(request.body or b"{}")
-        full_name = str(data.get("full_name", "")).strip()
+        data = _json_payload(request)
+        full_name = _validate_plain_text(data.get("full_name", ""), "نام و نام خانوادگی دانش‌آموز", max_len=100, required=True)
         raw_phone = str(data.get("phone", "")).strip()
         password = str(data.get("password", "")).strip()
         grade = str(data.get("grade", "")).strip()
         major = str(data.get("major", "")).strip()
         parent_phone = str(data.get("parent_phone", "")).strip()
-    except (ValueError, json.JSONDecodeError):
-        return JsonResponse({"detail": "اطلاعات ارسالی نامعتبر است."}, status=400)
-
-    if not full_name:
-        return JsonResponse({"detail": "نام و نام خانوادگی دانش‌آموز الزامی است."}, status=400)
-    if len(full_name) > 100:
-        return JsonResponse({"detail": "نام و نام خانوادگی نمی‌تواند بیش از ۱۰۰ کاراکتر باشد."}, status=400)
+    except ValueError as err:
+        return JsonResponse({"detail": str(err)}, status=400)
 
     try:
         phone = valid_phone(raw_phone)

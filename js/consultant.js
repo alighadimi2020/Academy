@@ -5,6 +5,30 @@ const initConsultantApp = async () => {
     const count = document.getElementById("consultant-article-count");
     const numberFa = (value) => new Intl.NumberFormat("fa-IR").format(value);
     const normalizeDigits = (value) => String(value).replace(/[۰-۹]/g, digit => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit))).replace(/[٠-٩]/g, digit => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));
+    const safeAssetUrl = (url) => {
+        const cleaned = String(url || "").trim();
+        if (!cleaned) return "";
+        if (cleaned.startsWith("/") && !cleaned.startsWith("//")) return cleaned;
+        try {
+            const parsed = new URL(cleaned, window.location.origin);
+            if ((parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.origin === window.location.origin) {
+                return parsed.href;
+            }
+        } catch {}
+        return "";
+    };
+    const setIconLabel = (el, iconName, text) => {
+        el.innerHTML = `${getFormalSvgIcon(iconName)} `;
+        const span = document.createElement("span");
+        span.textContent = text;
+        el.append(span);
+    };
+    const showHintText = (container, text) => {
+        const p = document.createElement("p");
+        p.className = "consultant-article-hint";
+        p.textContent = text;
+        container.replaceChildren(p);
+    };
     let plannerStudents = [];
     let currentDossierStudent = null;
     let currentWeekStartIso = "";
@@ -389,7 +413,7 @@ const initConsultantApp = async () => {
         await loadConsultantArticles();
     } catch (error) {
         const grid = document.getElementById("consultant-article-list");
-        if (grid) grid.innerHTML = `<p class="consultant-article-hint">${error.message || "خطا در بارگذاری پنل."}</p>`;
+        if (grid) showHintText(grid, error.message || "خطا در بارگذاری پنل.");
     }
 
     function initConsultantArticlesFilters() {
@@ -476,11 +500,11 @@ const initConsultantApp = async () => {
 
             const category = document.createElement("span");
             category.className = "glass-article-category";
-            category.innerHTML = `${getFormalSvgIcon("topic")} <span>${post.category || "مقاله تخصصی"}</span>`;
+            setIconLabel(category, "topic", post.category || "مقاله تخصصی");
 
             const readTime = document.createElement("span");
             readTime.className = "glass-article-reading-time";
-            readTime.innerHTML = `${getFormalSvgIcon("clock")} <span>${numberFa(post.reading_minutes || 5)} دقیقه مطالعه</span>`;
+            setIconLabel(readTime, "clock", `${numberFa(post.reading_minutes || 5)} دقیقه مطالعه`);
 
             topRow.append(category, readTime);
 
@@ -494,11 +518,16 @@ const initConsultantApp = async () => {
             const date = document.createElement("span");
             date.className = "glass-article-date";
             const jalaliDateStr = formatJalaliDisplay(post.created_at, "short");
-            date.innerHTML = `${getFormalSvgIcon("calendar")} <span>${jalaliDateStr}</span>`;
+            setIconLabel(date, "calendar", jalaliDateStr);
 
+            const safeStatusKey = labels[post.status] ? post.status : "pending";
             const statusPill = document.createElement("span");
-            statusPill.className = `glass-article-status-pill glass-article-status-pill--${post.status}`;
-            statusPill.innerHTML = `<span class="status-indicator status-indicator--${post.status}"></span> <span>${labels[post.status] || post.status}</span>`;
+            statusPill.className = `glass-article-status-pill glass-article-status-pill--${safeStatusKey}`;
+            const statusDot = document.createElement("span");
+            statusDot.className = `status-indicator status-indicator--${safeStatusKey}`;
+            const statusLabelSpan = document.createElement("span");
+            statusLabelSpan.textContent = labels[post.status] || post.status;
+            statusPill.append(statusDot, " ", statusLabelSpan);
 
             metaRow.append(date, statusPill);
 
@@ -536,7 +565,7 @@ const initConsultantApp = async () => {
             consultantArticlesList = payload.results || [];
             renderConsultantArticles();
         } catch (error) {
-            grid.innerHTML = `<p class="consultant-article-hint">${error.message || "فهرست مقاله‌ها بارگذاری نشد."}</p>`;
+            showHintText(grid, error.message || "فهرست مقاله‌ها بارگذاری نشد.");
         }
     }
     function renderConsultantAvatar(avatarUrl, fullName) {
@@ -548,14 +577,23 @@ const initConsultantApp = async () => {
 
         if (nameEl) nameEl.textContent = name;
 
-        if (avatarUrl) {
+        const safeUrl = safeAssetUrl(avatarUrl);
+        const makeAvatarImg = () => {
+            const img = document.createElement("img");
+            img.src = safeUrl;
+            img.alt = name;
+            img.style.cssText = "width:100%;height:100%;object-fit:cover;border-radius:50%;";
+            return img;
+        };
+
+        if (safeUrl) {
             if (circle) {
-                circle.innerHTML = `<img src="${avatarUrl}" alt="${name}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">`;
+                circle.replaceChildren(makeAvatarImg());
             }
             if (removeBtn) removeBtn.style.display = "inline-flex";
 
             document.querySelectorAll(".payeh-consultant__avatar, .payeh-consultant__header-avatar").forEach(el => {
-                el.innerHTML = `<img src="${avatarUrl}" alt="${name}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">`;
+                el.replaceChildren(makeAvatarImg());
             });
         } else {
             if (circle) {
@@ -1190,7 +1228,7 @@ const initConsultantApp = async () => {
             const cat = getSubjectCategory(report.subject);
             const badge = document.createElement("span");
             badge.className = `report-subject-badge report-subject-badge--${cat}`;
-            badge.innerHTML = `${getFormalSvgIcon(cat === "math" ? "math" : cat === "biology" ? "biology" : cat === "physics" ? "physics" : cat === "chemistry" ? "chemistry" : "book")} <span>${report.subject}</span>`;
+            setIconLabel(badge, cat === "math" ? "math" : cat === "biology" ? "biology" : cat === "physics" ? "physics" : cat === "chemistry" ? "chemistry" : "book", report.subject);
 
             const duration = document.createElement("span");
             duration.className = "report-duration-chip";
@@ -1483,7 +1521,7 @@ const initConsultantApp = async () => {
             initJalaliDatePicker();
             renderStudentReportsView();
         } catch (error) {
-            target.innerHTML = `<p class="consultant-article-hint">${error.message || "خطا در دریافت گزارش‌ها"}</p>`;
+            showHintText(target, error.message || "خطا در دریافت گزارش‌ها");
         }
     }
 
@@ -2046,7 +2084,7 @@ const initConsultantApp = async () => {
         // Plan Badge
         const plan = document.createElement("span");
         plan.className = "student-card-plan";
-        plan.innerHTML = `${getFormalSvgIcon("badge")} <span>پلن ${item.plan_label || "VIP"}</span>`;
+        setIconLabel(plan, "badge", `پلن ${item.plan_label || "VIP"}`);
 
         // Actions
         const actions = document.createElement("div");
@@ -2265,19 +2303,21 @@ const initConsultantApp = async () => {
             if (student.student_major) {
                 const c = document.createElement("span");
                 c.className = "dossier-meta-chip";
-                c.innerHTML = `${getFormalSvgIcon("book")} <span>${student.student_major}</span>`;
+                setIconLabel(c, "book", student.student_major);
                 chips.append(c);
             }
             if (student.student_gender_label && student.student_gender_label !== "ثبت نشده") {
                 const c = document.createElement("span");
                 c.className = "dossier-meta-chip";
-                c.innerHTML = `<span>${student.student_gender_label}</span>`;
+                const sp = document.createElement("span");
+                sp.textContent = student.student_gender_label;
+                c.append(sp);
                 chips.append(c);
             }
             if (student.student_phone) {
                 const c = document.createElement("span");
                 c.className = "dossier-meta-chip";
-                c.innerHTML = `${getFormalSvgIcon("phone")} <span>${student.student_phone}</span>`;
+                setIconLabel(c, "phone", student.student_phone);
                 chips.append(c);
             }
             meta.append(chips);
@@ -2725,7 +2765,7 @@ const initConsultantApp = async () => {
             }
         } catch (err) {
             console.error("Failed to load student weeks archive:", err);
-            if (archiveList) archiveList.innerHTML = `<p class="consultant-article-hint">${err.message}</p>`;
+            if (archiveList) showHintText(archiveList, err.message || "خطا در دریافت آرشیو هفته‌ها");
         }
     }
 
@@ -3013,13 +3053,13 @@ const initConsultantApp = async () => {
 
                 const pillChapter = document.createElement("span");
                 pillChapter.className = "preview-pill pill-chapter";
-                pillChapter.innerHTML = `${getFormalSvgIcon("chapter")} <span>${chapter.title}</span>`;
+                setIconLabel(pillChapter, "chapter", chapter.title);
                 previewPills.appendChild(pillChapter);
 
                 if (topic) {
                     const pillTopic = document.createElement("span");
                     pillTopic.className = "preview-pill pill-topic";
-                    pillTopic.innerHTML = `${getFormalSvgIcon("topic")} <span>${topic}</span>`;
+                    setIconLabel(pillTopic, "topic", topic);
                     previewPills.appendChild(pillTopic);
                 } else {
                     const pillAll = document.createElement("span");

@@ -302,7 +302,7 @@ img {
 
 .payeh-login__password-toggle {
     position: absolute;
-    z-index: 3;
+    z-index: 5;
     top: 50%;
     left: 12px;
     width: 28px;
@@ -314,6 +314,7 @@ img {
     border-radius: 8px;
     background: transparent;
     color: var(--payeh-login-text-muted);
+    cursor: pointer;
     transform: translateY(-50%);
     transition:
         color var(--payeh-login-transition),
@@ -333,6 +334,11 @@ img {
     stroke-width: 1.7;
     stroke-linecap: round;
     stroke-linejoin: round;
+    pointer-events: none;
+}
+
+[hidden] {
+    display: none !important;
 }
 
 .payeh-login__eye-closed {

@@ -93,7 +93,16 @@ class PendingRegistration(models.Model):
 
 
 class AuditEvent(models.Model):
-    CATEGORY_CHOICES = (("auth", "ورود و حساب"), ("users", "کاربران"), ("consultation", "مشاوره"), ("schedule", "برنامه درسی"), ("content", "محتوا"), ("security", "امنیت"), ("system", "سیستم"))
+    CATEGORY_CHOICES = (
+        ("auth", "ورود و حساب"),
+        ("users", "کاربران"),
+        ("consultation", "مشاوره"),
+        ("schedule", "برنامه درسی"),
+        ("content", "محتوا"),
+        ("navigation", "بازدید صفحات"),
+        ("security", "امنیت"),
+        ("system", "سیستم"),
+    )
     OUTCOME_CHOICES = (("success", "موفق"), ("denied", "ردشده"), ("error", "خطا"))
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="audit_events")
@@ -107,6 +116,8 @@ class AuditEvent(models.Model):
 
     class Meta:
         ordering = ("-created_at", "-id")
+        verbose_name = "لاگ فعالیت کاربر"
+        verbose_name_plural = "لاگ‌های فعالیت کاربران (۳۰ روزه)"
         indexes = [models.Index(fields=("category", "created_at"), name="audit_category_date_idx"), models.Index(fields=("actor", "created_at"), name="audit_actor_date_idx")]
 
     def __str__(self):

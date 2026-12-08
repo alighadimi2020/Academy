@@ -59,13 +59,6 @@ document.addEventListener("DOMContentLoaded", () => {
             }).catch(() => {});
     }
 
-    passwordToggle?.addEventListener("click", () => {
-        const visible = passwordInput.type === "password";
-        passwordInput.type = visible ? "text" : "password";
-        passwordToggle.classList.toggle("is-visible", visible);
-        passwordToggle.setAttribute("aria-label", visible ? "مخفی کردن رمز عبور" : "نمایش رمز عبور");
-    });
-
     const clearErrors = () => {
         phoneError.textContent = "";
         passwordError.textContent = "";
@@ -279,17 +272,28 @@ document.addEventListener("DOMContentLoaded", () => {
         resetSendOtpBtn.disabled = true;
         try {
             if (!resetGuard) await fetchResetGuard();
+            const currentResetGuard = resetGuard;
+            resetGuard = "";
             const { response, data } = await postJson(`${apiBase}password-reset/start/`, {
                 phone,
-                signup_guard: resetGuard,
+                signup_guard: currentResetGuard,
                 website: resetWebsiteInput ? resetWebsiteInput.value : "",
             });
-            resetGuard = data.guard || "";
+            if (data.guard) resetGuard = data.guard;
             if (!response.ok) {
-                setResetMsg(data.detail || "ارسال کد انجام نشد.", "error");
+                let fallback = "ارسال کد انجام نشد. لطفاً اطلاعات را بررسی و دوباره تلاش کنید.";
+                if (response.status === 404) {
+                    fallback = "حساب فعالی با این شماره موبایل پیدا نشد. ابتدا باید در سامانه ثبت‌نام کنید.";
+                } else if (response.status === 403) {
+                    fallback = "امکان بازیابی رمز پیامکی برای این حساب یا نشست فعال نیست.";
+                } else if (response.status === 429) {
+                    fallback = "تعداد درخواست‌های بازیابی رمز بیش از حد مجاز است؛ لطفاً حداقل ۲ دقیقه دیگر صبر کنید.";
+                }
+                setResetMsg(data.detail || fallback, "error");
                 if (!resetGuard) fetchResetGuard();
                 return;
             }
+            resetGuard = "";
             showResetStep("verify");
             startResetCountdown(data.cooldown_seconds || 120);
             setResetMsg(data.detail || "کد بازیابی پیامک شد.", "success");
@@ -306,7 +310,12 @@ document.addEventListener("DOMContentLoaded", () => {
         try {
             const { response, data } = await postJson(`${apiBase}password-reset/resend/`, {});
             if (!response.ok) {
-                setResetMsg(data.detail || "ارسال مجدد انجام نشد.", "error");
+                const fallback = response.status === 429
+                    ? "تا پایان زمان ۲ دقیقه یا سقف روزانه، امکان ارسال مجدد کد وجود ندارد."
+                    : response.status === 404
+                        ? "نشست بازیابی رمز یافت نشد یا منقضی شده است."
+                        : "ارسال مجدد کد انجام نشد.";
+                setResetMsg(data.detail || fallback, "error");
                 if (data.remaining_seconds) startResetCountdown(data.remaining_seconds);
                 else resetResendBtn.disabled = false;
                 return;
@@ -330,7 +339,12 @@ document.addEventListener("DOMContentLoaded", () => {
         try {
             const { response, data } = await postJson(`${apiBase}password-reset/verify/`, { code });
             if (!response.ok) {
-                setResetMsg(data.detail || "کد بازیابی نادرست است.", "error");
+                const fallback = response.status === 429
+                    ? "تعداد تلاش‌های اشتباه به حد مجاز رسید؛ لطفاً کد جدید دریافت کنید."
+                    : response.status === 404
+                        ? "نشست بازیابی رمز یافت نشد یا منقضی شده است."
+                        : "کد بازیابی نادرست یا منقضی شده است.";
+                setResetMsg(data.detail || fallback, "error");
                 return;
             }
             showResetStep("confirm");
@@ -361,7 +375,10 @@ document.addEventListener("DOMContentLoaded", () => {
                 new_password_confirm: newPasswordConfirm,
             });
             if (!response.ok) {
-                setResetMsg(data.detail || "تغییر رمز عبور انجام نشد.", "error");
+                const fallback = response.status === 403
+                    ? "بازیابی رمز عبور برای این نقش غیرفعال است."
+                    : "تغییر رمز عبور انجام نشد؛ رمز باید قوی و غیرتکراری باشد.";
+                setResetMsg(data.detail || fallback, "error");
                 return;
             }
             if (resetPanel) resetPanel.hidden = true;

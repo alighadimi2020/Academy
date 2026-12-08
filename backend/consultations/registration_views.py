@@ -16,7 +16,7 @@ from django.core.cache import cache
 from accounts.audit import record_event
 from accounts.models import User
 from accounts.sms import get_client_ip, hash_identifier
-from accounts.views import normalize_digits, valid_phone
+from accounts.views import _validate_plain_text, normalize_digits, valid_phone
 from .models import ConsultantApplication, ConsultantProfile, PendingConsultantRegistration
 from .resume_security import validate_and_save_resume
 
@@ -48,16 +48,12 @@ def start_consultant_registration(request):
             status=429,
         )
     try:
-        full_name = str(request.POST.get("full_name", "")).strip()
-        if not full_name:
-            raise ValueError("نام و نام خانوادگی را وارد کنید.")
-        if len(full_name) > 100:
-            raise ValueError("نام و نام خانوادگی حداکثر ۱۰۰ کاراکتر است.")
+        full_name = _validate_plain_text(request.POST.get("full_name", ""), "نام و نام خانوادگی", max_len=100, required=True)
 
         phone = valid_phone(request.POST.get("phone"))
 
-        email = str(request.POST.get("email", "")).strip().lower()[:100]
-        if not email or "@" not in email or "." not in email:
+        email = _validate_plain_text(str(request.POST.get("email", "")).strip().lower(), "ایمیل", max_len=100, required=True)
+        if "@" not in email or "." not in email:
             raise ValueError("آدرس ایمیل معتبر الزامی است.")
 
         # Check if already an approved active consultant
@@ -102,13 +98,13 @@ def start_consultant_registration(request):
         if quota_rank <= 0:
             raise ValueError("رتبه در سهمیه باید بزرگتر از صفر باشد.")
 
-        university_major = str(request.POST.get("university_major", "")).strip()[:120]
-        current_university = str(request.POST.get("current_university", "")).strip()[:150]
+        university_major = _validate_plain_text(request.POST.get("university_major", ""), "رشته دانشگاهی", max_len=120, required=False)
+        current_university = _validate_plain_text(request.POST.get("current_university", ""), "دانشگاه محل تحصیل", max_len=150, required=False)
 
         raw_experience = normalize_digits(request.POST.get("experience_years", "0"))
         experience_years = int(raw_experience) if raw_experience.isdigit() else 0
 
-        bio = str(request.POST.get("bio", "")).strip()[:3000]
+        bio = _validate_plain_text(request.POST.get("bio", ""), "معرفی و سوابق", max_len=3000, required=False)
 
         password = str(request.POST.get("password", ""))
         if len(password) < 8:

@@ -48,88 +48,248 @@ const initManagerApp = async () => {
             return String(dateInput);
         }
     };
-    const state = { students: [], consultants: [], applications: [], activeAppStatusFilter: "all", activityLogs: [] };
+    const state = { students: [], unverifiedSignups: [], studentSummary: {}, studentStatusFilter: "all", consultants: [], applications: [], activeAppStatusFilter: "all", activityLogs: [] };
+
+    const safeTelHref = (phone) => {
+        const cleaned = String(phone || "").replace(/[^0-9+]/g, "");
+        return cleaned ? `tel:${cleaned}` : "#";
+    };
+    const safeMailHref = (email) => {
+        const cleaned = String(email || "").trim();
+        return cleaned && !/[\s<>"'`]/.test(cleaned) && cleaned.includes("@") ? `mailto:${cleaned}` : "#";
+    };
+    const safeAssetUrl = (url) => {
+        const cleaned = String(url || "").trim();
+        if (!cleaned) return "";
+        if (cleaned.startsWith("/") && !cleaned.startsWith("//")) return cleaned;
+        try {
+            const parsed = new URL(cleaned, window.location.origin);
+            if ((parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.origin === window.location.origin) {
+                return parsed.href;
+            }
+        } catch {}
+        return "";
+    };
+
+    document.getElementById("manager-header-profile")?.addEventListener("click", () => {
+        location.hash = "settings";
+    });
 
     const renderUsers = (role) => {
         const isStudent = role === "student";
         const target = document.getElementById(isStudent ? "student-user-list" : "consultant-user-list");
+        if (!target) return;
         const query = (document.getElementById(isStudent ? "student-search" : "consultant-search")?.value || "").trim().toLocaleLowerCase();
-        const filtered = state[isStudent ? "students" : "consultants"].filter((user) => `${user.full_name} ${user.phone} ${user.grade_label || ""} ${user.major_label || ""} ${user.assigned_consultant_name || ""}`.toLocaleLowerCase().includes(query));
+        const statusFilter = isStudent ? (state.studentStatusFilter || "all") : "all";
+
+        let pool = isStudent ? [...state.unverifiedSignups, ...state.students] : state.consultants.slice();
+        if (isStudent && statusFilter !== "all") {
+            if (statusFilter === "incomplete") {
+                pool = pool.filter((u) => u.registration_status === "unverified_otp" || u.registration_status === "incomplete_profile");
+            } else {
+                pool = pool.filter((u) => u.registration_status === statusFilter);
+            }
+        }
+
+        const filtered = pool.filter((user) => {
+            if (!query) return true;
+            const hay = `${user.full_name || ""} ${user.phone || ""} ${user.parent_phone || ""} ${user.national_id || ""} ${user.email || ""} ${user.grade_label || ""} ${user.major_label || ""} ${user.assigned_consultant_name || ""}`.toLocaleLowerCase();
+            return hay.includes(query);
+        });
+
         target.replaceChildren();
         const message = document.getElementById(isStudent ? "student-list-message" : "consultant-list-message");
-        message.textContent = filtered.length ? `${numberFa(filtered.length)} مورد` : (query ? "موردی با این جست‌وجو پیدا نشد." : `هنوز ${isStudent ? "دانش‌آموزی" : "مشاوری"} ثبت نشده است.`);
+        if (message) {
+            message.textContent = filtered.length
+                ? `${numberFa(filtered.length)} مورد نمایش داده می‌شود`
+                : (query || statusFilter !== "all"
+                    ? "موردی با این فیلتر یا جست‌وجو پیدا نشد."
+                    : `هنوز ${isStudent ? "دانش‌آموزی" : "مشاوری"} ثبت نشده است.`);
+        }
+
         filtered.forEach((user) => {
+            const isUnverified = Boolean(user.is_unverified_signup);
+            const regStatus = user.registration_status || (isUnverified ? "unverified_otp" : "incomplete_profile");
             const card = make("article", "manager-user-card");
+            if (isStudent) {
+                const topColors = { complete: "#16a34a", incomplete_profile: "#f59e0b", unverified_otp: "#dc2626" };
+                card.style.borderTop = `4px solid ${topColors[regStatus] || "#cbd5e1"}`;
+            }
+
             const header = make("div", "manager-user-card__header");
             const avatar = make("span", "manager-user-card__avatar", (user.full_name || "ک").trim().charAt(0));
             const identity = make("div", "manager-user-card__identity");
-            identity.append(make("h3", "", user.full_name), make("span", user.is_active ? "manager-user-state is-active" : "manager-user-state", user.is_active ? "فعال" : "غیرفعال"));
-            header.append(avatar, identity); card.append(header);
-            const fields = make("dl", "manager-user-card__fields");
-            const addField = (label, value, link = false, isBadge = false) => {
-                if (!value) return;
-                const wrapper = document.createElement("div"); wrapper.append(make("dt", "", label));
-                const dd = document.createElement("dd");
-                if (link) { const anchor = make("a", "", value); anchor.href = `tel:${value}`; dd.append(anchor); }
-                else if (isBadge) {
-                    const badge = make("span", "", value);
-                    badge.style.cssText = value.includes("بدون") ? "background:#f1f5f9; color:#64748b; padding:2px 8px; border-radius:6px; font-weight:700; font-size:11px;" : "background:#dcfce7; color:#15803d; padding:2px 8px; border-radius:6px; font-weight:800; font-size:11px;";
-                    dd.append(badge);
-                } else dd.textContent = value;
-                wrapper.append(dd); fields.append(wrapper);
-            };
-            addField("شماره موبایل", user.phone, true);
+            identity.append(make("h3", "", user.full_name || "بدون نام"));
+
+            const badgeRow = make("div", "");
+            badgeRow.style.cssText = "display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin-top:4px;";
             if (isStudent) {
-                addField("پایه تحصیلی", user.grade_label);
-                addField("رشته", user.major_label);
-                addField("شماره والد", user.parent_phone, true);
-                addField("مشاور اختصاصی", user.assigned_consultant_name || "بدون مشاور (نیاز به تخصیص)", false, true);
+                const statusStyles = {
+                    complete: { bg: "#dcfce7", color: "#15803d", text: "تکمیل شده" },
+                    incomplete_profile: { bg: "#fff7ed", color: "#c2410c", text: "پروفایل ناقص" },
+                    unverified_otp: { bg: "#fef2f2", color: "#b91c1c", text: "تایید پیامکی نشده" },
+                };
+                const st = statusStyles[regStatus] || statusStyles.incomplete_profile;
+                const regPill = make("span", "", `${st.text} (${numberFa(user.completion_percent ?? 0)}٪)`);
+                regPill.style.cssText = `background:${st.bg}; color:${st.color}; padding:2px 8px; border-radius:99px; font-size:11px; font-weight:800;`;
+                badgeRow.append(regPill);
             } else {
-                addField("دانش‌آموزان تحت پوشش", `${numberFa(user.assigned_students_count || 0)} دانش‌آموز`);
-                if (user.date_joined) addField("تاریخ عضویت", toPersianDate(user.date_joined));
+                badgeRow.append(make("span", user.is_active ? "manager-user-state is-active" : "manager-user-state", user.is_active ? "فعال" : "غیرفعال"));
             }
-            card.append(fields);
+            identity.append(badgeRow);
+            header.append(avatar, identity);
+            card.append(header);
+
+            if (isStudent) {
+                const pct = Math.max(0, Math.min(100, Number(user.completion_percent ?? 0)));
+                const barColor = regStatus === "complete" ? "#16a34a" : regStatus === "unverified_otp" ? "#dc2626" : "#f59e0b";
+                const progressWrap = make("div", "");
+                progressWrap.style.cssText = "margin:8px 0 10px; background:#f1f5f9; border-radius:99px; height:6px; overflow:hidden;";
+                const progressFill = make("div", "");
+                progressFill.style.cssText = `width:${pct}%; height:100%; background:${barColor}; border-radius:99px; transition:width 0.2s;`;
+                progressWrap.append(progressFill);
+                card.append(progressWrap);
+
+                const callRow = make("div", "");
+                callRow.style.cssText = "display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; background:#f8fafc; border:1px solid #e2e8f0; border-radius:10px; padding:8px 10px; margin-bottom:10px;";
+                const phoneText = make("span", "en-digits", user.phone || "---");
+                phoneText.style.cssText = "font-size:13px; font-weight:800; color:#0f172a; direction:ltr;";
+                const callBtn = make("a", "", `تماس با ${user.phone || "کاربر"}`);
+                callBtn.href = safeTelHref(user.phone);
+                callBtn.style.cssText = "background:#0b3dff; color:#fff; padding:5px 11px; border-radius:8px; font-size:11px; font-weight:800; text-decoration:none; white-space:nowrap;";
+                callRow.append(phoneText, callBtn);
+                card.append(callRow);
+
+                const filledBox = make("div", "");
+                filledBox.style.cssText = "margin-bottom:10px;";
+                const filledTitle = make("div", "", "اطلاعات ثبت‌شده (پر شده):");
+                filledTitle.style.cssText = "font-size:11px; font-weight:800; color:#334155; margin-bottom:6px;";
+                filledBox.append(filledTitle);
+
+                const fields = make("dl", "manager-user-card__fields");
+                const addField = (label, value, linkType = "", isBadge = false) => {
+                    if (!value) return;
+                    const wrapper = document.createElement("div");
+                    wrapper.append(make("dt", "", label));
+                    const dd = document.createElement("dd");
+                    if (linkType === "tel") {
+                        const anchor = make("a", "en-digits", value);
+                        anchor.href = safeTelHref(value);
+                        dd.append(anchor);
+                    } else if (linkType === "mail") {
+                        const anchor = make("a", "", value);
+                        anchor.href = safeMailHref(value);
+                        dd.append(anchor);
+                    } else if (isBadge) {
+                        const badge = make("span", "", value);
+                        badge.style.cssText = value.includes("بدون")
+                            ? "background:#f1f5f9; color:#64748b; padding:2px 8px; border-radius:6px; font-weight:700; font-size:11px;"
+                            : "background:#dcfce7; color:#15803d; padding:2px 8px; border-radius:6px; font-weight:800; font-size:11px;";
+                        dd.append(badge);
+                    } else {
+                        dd.textContent = value;
+                    }
+                    wrapper.append(dd);
+                    fields.append(wrapper);
+                };
+
+                const filledList = Array.isArray(user.filled_fields) ? user.filled_fields : [];
+                filledList.forEach((f) => {
+                    if (f.key === "phone") return;
+                    const linkType = f.key === "parent_phone" ? "tel" : f.key === "email" ? "mail" : "";
+                    addField(f.label, f.value, linkType);
+                });
+                if (!isUnverified) {
+                    addField("مشاور اختصاصی", user.assigned_consultant_name || "بدون مشاور (نیاز به تخصیص)", "", true);
+                    if (user.date_joined) addField("تاریخ ثبت‌نام", toPersianDateTime(user.date_joined));
+                } else {
+                    if (user.created_at) addField("آخرین تلاش ثبت‌نام", toPersianDateTime(user.created_at));
+                    addField("تعداد درخواست کد", `${numberFa(user.otp_requests_count || 1)} بار`);
+                }
+                filledBox.append(fields);
+                card.append(filledBox);
+
+                const missingList = Array.isArray(user.missing_fields) ? user.missing_fields : [];
+                if (missingList.length > 0) {
+                    const missingBox = make("div", "");
+                    missingBox.style.cssText = "background:#fff7ed; border:1px dashed #fdba74; border-radius:10px; padding:8px 10px; margin-bottom:10px;";
+                    const missingTitle = make("div", "", `موارد تکمیل‌نشده (${numberFa(missingList.length)} مورد):`);
+                    missingTitle.style.cssText = "font-size:11px; font-weight:800; color:#9a3412; margin-bottom:6px;";
+                    const tagsWrap = make("div", "");
+                    tagsWrap.style.cssText = "display:flex; flex-wrap:wrap; gap:5px;";
+                    missingList.forEach((m) => {
+                        const chip = make("span", "", m.label);
+                        chip.style.cssText = m.key === "otp_verified"
+                            ? "background:#fee2e2; color:#b91c1c; padding:2px 8px; border-radius:99px; font-size:10.5px; font-weight:800;"
+                            : "background:#ffedd5; color:#c2410c; padding:2px 8px; border-radius:99px; font-size:10.5px; font-weight:700;";
+                        tagsWrap.append(chip);
+                    });
+                    missingBox.append(missingTitle, tagsWrap);
+                    card.append(missingBox);
+                } else {
+                    const completeNote = make("div", "", "تمامی اطلاعات پروفایل این دانش‌آموز تکمیل شده است.");
+                    completeNote.style.cssText = "background:#f0fdf4; color:#15803d; border:1px solid #bbf7d0; border-radius:10px; padding:7px 10px; font-size:11px; font-weight:700; margin-bottom:10px;";
+                    card.append(completeNote);
+                }
+            } else {
+                const fields = make("dl", "manager-user-card__fields");
+                const addConsField = (label, value, isTel = false) => {
+                    if (!value) return;
+                    const wrapper = document.createElement("div");
+                    wrapper.append(make("dt", "", label));
+                    const dd = document.createElement("dd");
+                    if (isTel) {
+                        const anchor = make("a", "en-digits", value);
+                        anchor.href = safeTelHref(value);
+                        dd.append(anchor);
+                    } else {
+                        dd.textContent = value;
+                    }
+                    wrapper.append(dd);
+                    fields.append(wrapper);
+                };
+                addConsField("شماره موبایل", user.phone, true);
+                addConsField("دانش‌آموزان تحت پوشش", `${numberFa(user.assigned_students_count || 0)} دانش‌آموز`);
+                if (user.date_joined) addConsField("تاریخ عضویت", toPersianDate(user.date_joined));
+                card.append(fields);
+            }
 
             const actionRow = document.createElement("div");
             actionRow.style.cssText = "margin-top: 12px; padding-top: 10px; border-top: 1px dashed #e2e8f0; display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap;";
 
-            if (isStudent) {
+            if (isStudent && !isUnverified) {
                 const assignBtn = document.createElement("button");
                 assignBtn.type = "button";
                 assignBtn.style.cssText = "background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; padding: 6px 12px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; display: flex; align-items: center; gap: 6px;";
-                assignBtn.innerHTML = `
-                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-                    <span>${user.assigned_consultant_name ? "تغییر مشاور" : "تخصیص مشاور"}</span>
-                `;
+                assignBtn.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>`;
+                assignBtn.append(make("span", "", user.assigned_consultant_name ? "تغییر مشاور" : "تخصیص مشاور"));
                 assignBtn.onclick = () => openAssignStudentModal(user);
 
                 const delBtn = document.createElement("button");
                 delBtn.type = "button";
                 delBtn.style.cssText = "background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; padding: 6px 12px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; display: flex; align-items: center; gap: 6px;";
-                delBtn.innerHTML = `
-                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                    <span>حذف</span>
-                `;
+                delBtn.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>`;
+                delBtn.append(make("span", "", "حذف"));
                 delBtn.onclick = () => openDeleteStudentModal(user);
 
                 actionRow.append(assignBtn, delBtn);
+            } else if (isStudent && isUnverified) {
+                const leadNote = make("span", "", "حساب هنوز نهایی نشده؛ برای راهنمایی با کاربر تماس بگیرید.");
+                leadNote.style.cssText = "font-size:11px; color:#b91c1c; font-weight:700;";
+                actionRow.append(leadNote);
             } else {
                 const resetBtn = document.createElement("button");
                 resetBtn.type = "button";
                 resetBtn.style.cssText = "background: #eff6ff; color: #2563eb; border: 1px solid #bfdbfe; padding: 6px 12px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; display: flex; align-items: center; gap: 6px;";
-                resetBtn.innerHTML = `
-                    <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>
-                    <span>تنظیم مجدد رمز</span>
-                `;
+                resetBtn.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>`;
+                resetBtn.append(make("span", "", "تنظیم مجدد رمز"));
                 resetBtn.onclick = () => openResetPasswordModal(user);
 
                 const delBtn = document.createElement("button");
                 delBtn.type = "button";
                 delBtn.style.cssText = "background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; padding: 6px 12px; border-radius: 8px; font-size: 11px; font-weight: 800; cursor: pointer; display: flex; align-items: center; gap: 6px;";
-                delBtn.innerHTML = `
-                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-                    <span>حذف مشاور</span>
-                `;
+                delBtn.innerHTML = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>`;
+                delBtn.append(make("span", "", "حذف مشاور"));
                 delBtn.onclick = () => openDeleteConsultantModal(user);
 
                 actionRow.append(resetBtn, delBtn);
@@ -148,6 +308,20 @@ const initManagerApp = async () => {
             const data = await response.json();
             if (!response.ok) throw new Error(data.detail || "دریافت فهرست انجام نشد.");
             state[isStudent ? "students" : "consultants"] = data.results || [];
+            if (isStudent) {
+                state.unverifiedSignups = data.unverified_signups || [];
+                state.studentSummary = data.summary || {};
+                const s = state.studentSummary;
+                const totalAll = (s.total_registered || 0) + (s.unverified_otp_count || 0);
+                const elAll = document.getElementById("student-stat-all");
+                const elIncomplete = document.getElementById("student-stat-incomplete");
+                const elUnverified = document.getElementById("student-stat-unverified");
+                const elComplete = document.getElementById("student-stat-complete");
+                if (elAll) elAll.textContent = numberFa(totalAll);
+                if (elIncomplete) elIncomplete.textContent = numberFa(s.total_incomplete_count || 0);
+                if (elUnverified) elUnverified.textContent = numberFa(s.unverified_otp_count || 0);
+                if (elComplete) elComplete.textContent = numberFa(s.complete_count || 0);
+            }
             renderUsers(role);
             const count = document.getElementById(isStudent ? "manager-student-count" : "manager-consultant-count");
             if (count) count.textContent = numberFa(data.count || 0);
@@ -156,6 +330,27 @@ const initManagerApp = async () => {
             }
         } catch (error) { if (message) message.textContent = error.message || "ارتباط با سرور برقرار نشد."; }
     };
+    document.querySelectorAll(".manager-student-tab-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            document.querySelectorAll(".manager-student-tab-btn").forEach((b) => {
+                b.classList.remove("is-active");
+                b.style.background = "transparent";
+                b.style.boxShadow = "none";
+            });
+            btn.classList.add("is-active");
+            btn.style.background = "#fff";
+            btn.style.boxShadow = "0 1px 3px rgba(0,0,0,0.1)";
+            state.studentStatusFilter = btn.dataset.studentFilter || "all";
+            renderUsers("student");
+        });
+    });
+    document.querySelectorAll("[data-student-filter-card]").forEach((card) => {
+        card.addEventListener("click", () => {
+            const filterVal = card.getAttribute("data-student-filter-card") || "all";
+            const tabBtn = document.querySelector(`.manager-student-tab-btn[data-student-filter="${filterVal}"]`);
+            if (tabBtn) tabBtn.click();
+        });
+    });
     document.getElementById("student-search")?.addEventListener("input", () => renderUsers("student"));
     document.getElementById("consultant-search")?.addEventListener("input", () => renderUsers("consultant"));
 
@@ -222,12 +417,12 @@ const initManagerApp = async () => {
             const titleH3 = make("h3", "", app.full_name);
             titleH3.style.cssText = "margin: 0 0 4px; font-size: 15px; font-weight: 800; color: #0f172a;";
             const phoneLink = make("a", "", app.phone);
-            phoneLink.href = `tel:${app.phone}`;
+            phoneLink.href = safeTelHref(app.phone);
             phoneLink.style.cssText = "font-size: 12px; color: #64748b; text-decoration: none; font-weight: 600;";
             identity.append(titleH3, phoneLink);
             if (app.email) {
                 const emailLink = make("a", "", app.email);
-                emailLink.href = `mailto:${app.email}`;
+                emailLink.href = safeMailHref(app.email);
                 emailLink.style.cssText = "font-size: 11px; color: #2563eb; text-decoration: none; font-weight: 600; display: block; margin-top: 2px;";
                 identity.append(emailLink);
             }
@@ -241,7 +436,9 @@ const initManagerApp = async () => {
             const sConf = statusConfig[app.status] || { bg: "#f1f5f9", text: "#475569", border: "#e2e8f0", dot: "#64748b", label: app.status_label };
             const statusTag = make("span", "");
             statusTag.style.cssText = `background: ${sConf.bg}; color: ${sConf.text}; border: 1px solid ${sConf.border}; padding: 4px 10px; border-radius: 99px; font-size: 11px; font-weight: 800; white-space: nowrap; display: inline-flex; align-items: center; gap: 6px;`;
-            statusTag.innerHTML = `<span style="width: 6px; height: 6px; border-radius: 50%; background: ${sConf.dot};"></span><span>${sConf.label}</span>`;
+            const dotSpan = make("span", "");
+            dotSpan.style.cssText = `width: 6px; height: 6px; border-radius: 50%; background: ${sConf.dot};`;
+            statusTag.append(dotSpan, make("span", "", sConf.label));
 
             header.append(userBox, statusTag);
             card.append(header);
@@ -284,11 +481,13 @@ const initManagerApp = async () => {
             bottomSec.style.cssText = "margin-top: auto; padding-top: 10px; border-top: 1px solid #f1f5f9;";
 
             // Resume Download Button
-            if (app.resume_url) {
+            const resumeUrl = safeAssetUrl(app.resume_url);
+            if (resumeUrl) {
                 const isPdf = (app.resume_filename || "").toLowerCase().endsWith(".pdf");
                 const dlBtn = document.createElement("a");
-                dlBtn.href = app.resume_url;
+                dlBtn.href = resumeUrl;
                 dlBtn.target = "_blank";
+                dlBtn.rel = "noopener noreferrer";
                 dlBtn.style.cssText = "display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; padding: 9px 12px; background: #eff6ff; color: #1d4ed8; text-decoration: none; border-radius: 10px; font-size: 12px; font-weight: 800; border: 1px solid #bfdbfe; margin-bottom: 10px; transition: background 0.15s ease;";
                 dlBtn.innerHTML = `
                     <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -483,7 +682,9 @@ const initManagerApp = async () => {
             const top = make("div", "manager-activity-top");
 
             const tag = make("span", "manager-activity-actor-tag");
-            tag.innerHTML = `<strong>${item.actor_name || "مدیر مجموعه"}</strong> <span class="manager-activity-role-badge">مدیر</span>`;
+            const actorStrong = make("strong", "", item.actor_name || "مدیر مجموعه");
+            const roleBadge = make("span", "manager-activity-role-badge", "مدیر");
+            tag.append(actorStrong, " ", roleBadge);
 
             const time = make("span", "manager-activity-time", item.time_ago || toPersianDateTime(item.created_at));
             top.appendChild(tag);
@@ -518,43 +719,55 @@ const initManagerApp = async () => {
                 msg.textContent = search ? "موردی مطابق با عبارت جست‌وجو یافت نشد." : "هیچ فعالیتی ثبت نشده است.";
                 msg.style.display = "block";
             }
-            tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding:30px; color:#94a3b8;">${search ? "موردی با جست‌وجوی شما یافت نشد." : "هیچ لاگی ثبت نشده است."}</td></tr>`;
+            tbody.replaceChildren();
+            const emptyTr = document.createElement("tr");
+            const emptyTd = make("td", "", search ? "موردی با جست‌وجوی شما یافت نشد." : "هیچ لاگی ثبت نشده است.");
+            emptyTd.colSpan = 5;
+            emptyTd.style.cssText = "text-align:center; padding:30px; color:#94a3b8;";
+            emptyTr.append(emptyTd);
+            tbody.append(emptyTr);
             return;
         }
 
         if (msg) msg.style.display = "none";
-        tbody.innerHTML = "";
+        tbody.replaceChildren();
 
         filtered.forEach((item) => {
             const tr = document.createElement("tr");
 
             const tdActor = document.createElement("td");
-            tdActor.innerHTML = `
-                <div style="display:flex; align-items:center; gap:8px;">
-                    <span class="manager-activity-actor-avatar ${getActorColorClass(item.actor_name)}" style="width:30px; height:30px; font-size:12px; border-radius:8px;">${(item.actor_name || "م").charAt(0)}</span>
-                    <div>
-                        <strong>${item.actor_name || "مدیر"}</strong>
-                        <div style="font-size:11px; color:#94a3b8;" class="en-digits">${item.actor_phone || ""}</div>
-                    </div>
-                </div>
-            `;
+            const actorWrap = make("div", "");
+            actorWrap.style.cssText = "display:flex; align-items:center; gap:8px;";
+            const actorAv = make("span", `manager-activity-actor-avatar ${getActorColorClass(item.actor_name)}`, (item.actor_name || "م").charAt(0));
+            actorAv.style.cssText = "width:30px; height:30px; font-size:12px; border-radius:8px;";
+            const actorMeta = make("div", "");
+            actorMeta.append(make("strong", "", item.actor_name || "مدیر"));
+            const actorPhone = make("div", "en-digits", item.actor_phone || "");
+            actorPhone.style.cssText = "font-size:11px; color:#94a3b8;";
+            actorMeta.append(actorPhone);
+            actorWrap.append(actorAv, actorMeta);
+            tdActor.append(actorWrap);
 
             const tdAction = document.createElement("td");
-            tdAction.innerHTML = `<span style="font-weight:700; color:#1e293b;">${item.action_title}</span>`;
+            const actSpan = make("span", "", item.action_title);
+            actSpan.style.cssText = "font-weight:700; color:#1e293b;";
+            tdAction.append(actSpan);
 
             const tdDesc = document.createElement("td");
             tdDesc.style.lineHeight = "1.6";
             tdDesc.textContent = item.description;
 
             const tdTime = document.createElement("td");
-            tdTime.innerHTML = `
-                <div>${toPersianDateTime(item.created_at)}</div>
-                <div style="font-size:11px; color:#94a3b8;">${item.time_ago}</div>
-            `;
+            const timeMain = make("div", "", toPersianDateTime(item.created_at));
+            const timeSub = make("div", "", item.time_ago);
+            timeSub.style.cssText = "font-size:11px; color:#94a3b8;";
+            tdTime.append(timeMain, timeSub);
 
             const tdStatus = document.createElement("td");
             const isSuccess = item.outcome === "success";
-            tdStatus.innerHTML = `<span style="display:inline-block; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:700; background:${isSuccess ? '#ecfdf5' : '#fef2f2'}; color:${isSuccess ? '#059669' : '#dc2626'};">${isSuccess ? 'موفق' : 'رد/خطا'}</span>`;
+            const statusSpan = make("span", "", isSuccess ? "موفق" : "رد/خطا");
+            statusSpan.style.cssText = `display:inline-block; padding:3px 8px; border-radius:6px; font-size:11px; font-weight:700; background:${isSuccess ? "#ecfdf5" : "#fef2f2"}; color:${isSuccess ? "#059669" : "#dc2626"};`;
+            tdStatus.append(statusSpan);
 
             tr.appendChild(tdActor);
             tr.appendChild(tdAction);
@@ -1249,18 +1462,6 @@ const initManagerApp = async () => {
             ctx.fillText(c.full_name, c.x, c.y + c.radius + 12);
         });
     };
-
-    // Manager Self Change Password Visibility Toggle
-    document.querySelectorAll(".mgr-pwd-toggle").forEach(btn => {
-        btn.addEventListener("click", () => {
-            const targetId = btn.getAttribute("data-target");
-            const input = document.getElementById(targetId);
-            if (!input) return;
-            const isPassword = input.type === "password";
-            input.type = isPassword ? "text" : "password";
-            btn.style.color = isPassword ? "#2563eb" : "#94a3b8";
-        });
-    });
 
     // Manager Password Strength Meter
     const mgrNewPwdInput = document.getElementById("mgr-new-pwd");

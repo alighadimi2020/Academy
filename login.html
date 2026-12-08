@@ -16,7 +16,7 @@
     <title>ورود / ثبت‌نام | پایه</title>
 
     <link rel="stylesheet" href="css/fonts.css?v=20261018_33">
-    <link rel="stylesheet" href="css/login.css?v=20261018_33">
+    <link rel="stylesheet" href="css/login.css?v=20261208_1">
 </head>
 
 <body>
@@ -132,6 +132,8 @@
                                 type="button"
                                 class="payeh-login__password-toggle"
                                 id="payeh-login-password-toggle"
+                                data-password-toggle
+                                data-target="payeh-login-password"
                                 aria-label="نمایش رمز عبور"
                             >
                                 <svg
@@ -255,7 +257,11 @@
                                 <span class="payeh-login__input-icon">
                                     <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
                                 </span>
-                                <input id="reset-new-password" class="payeh-login__input" type="password" minlength="8" autocomplete="new-password" placeholder="رمز عبور جدید">
+                                <input id="reset-new-password" class="payeh-login__input payeh-login__input--password" type="password" minlength="8" autocomplete="new-password" placeholder="رمز عبور جدید">
+                                <button type="button" class="payeh-login__password-toggle" data-password-toggle data-target="reset-new-password" aria-label="نمایش رمز عبور">
+                                    <svg class="payeh-login__eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg>
+                                    <svg class="payeh-login__eye-closed" viewBox="0 0 24 24" aria-hidden="true" style="display:none;"><path d="m3 3 18 18"></path><path d="M10.6 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.7"></path><path d="M6.7 6.7C4 8.2 2.5 12 2.5 12s3.5 6 9.5 6a9.7 9.7 0 0 0 2-.2"></path></svg>
+                                </button>
                             </div>
                         </div>
                         <div class="payeh-login__field">
@@ -264,7 +270,11 @@
                                 <span class="payeh-login__input-icon">
                                     <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                                 </span>
-                                <input id="reset-new-password-confirm" class="payeh-login__input" type="password" minlength="8" autocomplete="new-password" placeholder="تکرار رمز عبور جدید">
+                                <input id="reset-new-password-confirm" class="payeh-login__input payeh-login__input--password" type="password" minlength="8" autocomplete="new-password" placeholder="تکرار رمز عبور جدید">
+                                <button type="button" class="payeh-login__password-toggle" data-password-toggle data-target="reset-new-password-confirm" aria-label="نمایش رمز عبور">
+                                    <svg class="payeh-login__eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z"></path><circle cx="12" cy="12" r="2.5"></circle></svg>
+                                    <svg class="payeh-login__eye-closed" viewBox="0 0 24 24" aria-hidden="true" style="display:none;"><path d="m3 3 18 18"></path><path d="M10.6 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.7"></path><path d="M6.7 6.7C4 8.2 2.5 12 2.5 12s3.5 6 9.5 6a9.7 9.7 0 0 0 2-.2"></path></svg>
+                                </button>
                             </div>
                         </div>
                         <button type="button" id="reset-confirm-btn" class="payeh-login__submit" style="width:100%;">
@@ -325,7 +335,8 @@
     </main>
 
     <script src="js/live-wallpaper.js"></script>
-    <script src="js/login.js?v=20261207_1"></script>
+    <script src="js/password-toggle.js?v=20261208_1"></script>
+    <script src="js/login.js?v=20261208_1"></script>
 
 </body>
 

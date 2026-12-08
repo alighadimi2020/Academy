@@ -56,14 +56,6 @@ document.addEventListener("DOMContentLoaded", () => {
     };
     fetchGuard();
 
-    passwordToggle?.addEventListener("click", () => {
-        if (!passwordInput) return;
-        const visible = passwordInput.type === "password";
-        passwordInput.type = visible ? "text" : "password";
-        if (passwordConfirmInput) passwordConfirmInput.type = visible ? "text" : "password";
-        passwordToggle.classList.toggle("is-visible", visible);
-    });
-
     const digits = (value) => String(value || "")
         .replace(/[۰-۹]/g, (digit) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(digit)))
         .replace(/[٠-٩]/g, (digit) => String("٠١٢٣٤٥٦٧٨٩".indexOf(digit)));

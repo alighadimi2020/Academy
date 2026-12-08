@@ -1269,9 +1269,10 @@
                                 <div class="payeh-profile-field" style="grid-column: 1 / -1;">
                                     <label for="student-old-password">رمز عبور فعلی *</label>
                                     <div style="position:relative;">
-                                        <input type="password" id="student-old-password" name="old_password" required placeholder="رمز عبور فعلی خود را وارد کنید" style="width:100%; direction:ltr; text-align:right;">
-                                        <button type="button" class="pwd-toggle-btn" data-target="student-old-password" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); background:none; border:none; color:#94a3b8; cursor:pointer; padding:4px;" title="نمایش/مخفی‌سازی رمز">
-                                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                        <input type="password" id="student-old-password" name="old_password" required placeholder="رمز عبور فعلی خود را وارد کنید" style="width:100%; direction:ltr; text-align:right; padding-left:42px;">
+                                        <button type="button" class="pwd-toggle-btn" data-password-toggle data-target="student-old-password" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); background:none; border:none; color:#94a3b8; cursor:pointer; padding:4px; z-index:4; display:flex; align-items:center;" aria-label="نمایش رمز عبور" title="نمایش/مخفی‌سازی رمز">
+                                            <svg class="payeh-login__eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="pointer-events:none;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                            <svg class="payeh-login__eye-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="display:none; pointer-events:none;"><path d="m3 3 18 18"></path><path d="M10.6 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.7"></path><path d="M6.7 6.7C4 8.2 2.5 12 2.5 12s3.5 6 9.5 6a9.7 9.7 0 0 0 2-.2"></path></svg>
                                         </button>
                                     </div>
                                     <span class="payeh-profile-error" id="err-student-old-password"></span>
@@ -1280,9 +1281,10 @@
                                 <div class="payeh-profile-field">
                                     <label for="student-new-password">رمز عبور جدید (حداقل ۸ کاراکتر) *</label>
                                     <div style="position:relative;">
-                                        <input type="password" id="student-new-password" name="new_password" required minlength="8" placeholder="حداقل ۸ کاراکتر" style="width:100%; direction:ltr; text-align:right;">
-                                        <button type="button" class="pwd-toggle-btn" data-target="student-new-password" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); background:none; border:none; color:#94a3b8; cursor:pointer; padding:4px;" title="نمایش/مخفی‌سازی رمز">
-                                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                        <input type="password" id="student-new-password" name="new_password" required minlength="8" placeholder="حداقل ۸ کاراکتر" style="width:100%; direction:ltr; text-align:right; padding-left:42px;">
+                                        <button type="button" class="pwd-toggle-btn" data-password-toggle data-target="student-new-password" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); background:none; border:none; color:#94a3b8; cursor:pointer; padding:4px; z-index:4; display:flex; align-items:center;" aria-label="نمایش رمز عبور" title="نمایش/مخفی‌سازی رمز">
+                                            <svg class="payeh-login__eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="pointer-events:none;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                            <svg class="payeh-login__eye-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="display:none; pointer-events:none;"><path d="m3 3 18 18"></path><path d="M10.6 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.7"></path><path d="M6.7 6.7C4 8.2 2.5 12 2.5 12s3.5 6 9.5 6a9.7 9.7 0 0 0 2-.2"></path></svg>
                                         </button>
                                     </div>
                                     <span class="payeh-profile-error" id="err-student-new-password"></span>
@@ -1291,9 +1293,10 @@
                                 <div class="payeh-profile-field">
                                     <label for="student-new-password-confirm">تکرار رمز عبور جدید *</label>
                                     <div style="position:relative;">
-                                        <input type="password" id="student-new-password-confirm" name="new_password_confirm" required minlength="8" placeholder="تکرار رمز جدید" style="width:100%; direction:ltr; text-align:right;">
-                                        <button type="button" class="pwd-toggle-btn" data-target="student-new-password-confirm" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); background:none; border:none; color:#94a3b8; cursor:pointer; padding:4px;" title="نمایش/مخفی‌سازی رمز">
-                                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                        <input type="password" id="student-new-password-confirm" name="new_password_confirm" required minlength="8" placeholder="تکرار رمز جدید" style="width:100%; direction:ltr; text-align:right; padding-left:42px;">
+                                        <button type="button" class="pwd-toggle-btn" data-password-toggle data-target="student-new-password-confirm" style="position:absolute; left:12px; top:50%; transform:translateY(-50%); background:none; border:none; color:#94a3b8; cursor:pointer; padding:4px; z-index:4; display:flex; align-items:center;" aria-label="نمایش رمز عبور" title="نمایش/مخفی‌سازی رمز">
+                                            <svg class="payeh-login__eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="pointer-events:none;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                            <svg class="payeh-login__eye-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="display:none; pointer-events:none;"><path d="m3 3 18 18"></path><path d="M10.6 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.7"></path><path d="M6.7 6.7C4 8.2 2.5 12 2.5 12s3.5 6 9.5 6a9.7 9.7 0 0 0 2-.2"></path></svg>
                                         </button>
                                     </div>
                                     <span class="payeh-profile-error" id="err-student-new-password-confirm"></span>
@@ -1390,7 +1393,8 @@
 </div>
 
 <script src="js/curriculum-data.js?v=20261022_7"></script>
-<script src="js/student.js?v=20261115_2"></script>
+<script src="js/password-toggle.js?v=20261208_1"></script>
+<script src="js/student.js?v=20261208_1"></script>
 
 </body>
 </html>

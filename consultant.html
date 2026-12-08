@@ -816,14 +816,32 @@
                     <p class="consultant-article-hint">می‌توانید رمز عبور اولیه‌ای که مدیر مجموعه به شما داده است را در هر زمان تغییر دهید.</p>
                     <form id="consultant-change-password-form" class="consultant-profile-form" style="max-width: 520px;">
                         <label>رمز عبور فعلی
-                            <input type="password" id="c-old-pwd" name="old_password" required placeholder="رمز فعلی دریافت شده از مدیر">
+                            <div style="position:relative;">
+                                <input type="password" id="c-old-pwd" name="old_password" required placeholder="رمز فعلی دریافت شده از مدیر" style="width:100%; padding-left:42px;">
+                                <button type="button" class="pwd-toggle-btn" data-password-toggle data-target="c-old-pwd" style="position:absolute; left:10px; top:50%; transform:translateY(-50%); background:none; border:none; color:#94a3b8; cursor:pointer; padding:4px; z-index:4; display:flex; align-items:center;" aria-label="نمایش رمز عبور" title="نمایش/مخفی‌سازی رمز">
+                                    <svg class="payeh-login__eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="pointer-events:none;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                    <svg class="payeh-login__eye-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="display:none; pointer-events:none;"><path d="m3 3 18 18"/><path d="M10.6 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.7"/><path d="M6.7 6.7C4 8.2 2.5 12 2.5 12s3.5 6 9.5 6a9.7 9.7 0 0 0 2-.2"/></svg>
+                                </button>
+                            </div>
                         </label>
                         <div class="consultant-profile-grid">
                             <label>رمز عبور جدید (حداقل ۸ کاراکتر)
-                                <input type="password" id="c-new-pwd" name="new_password" required minlength="8" placeholder="رمز جدید">
+                                <div style="position:relative;">
+                                    <input type="password" id="c-new-pwd" name="new_password" required minlength="8" placeholder="رمز جدید" style="width:100%; padding-left:42px;">
+                                    <button type="button" class="pwd-toggle-btn" data-password-toggle data-target="c-new-pwd" style="position:absolute; left:10px; top:50%; transform:translateY(-50%); background:none; border:none; color:#94a3b8; cursor:pointer; padding:4px; z-index:4; display:flex; align-items:center;" aria-label="نمایش رمز عبور" title="نمایش/مخفی‌سازی رمز">
+                                        <svg class="payeh-login__eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="pointer-events:none;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                        <svg class="payeh-login__eye-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="display:none; pointer-events:none;"><path d="m3 3 18 18"/><path d="M10.6 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.7"/><path d="M6.7 6.7C4 8.2 2.5 12 2.5 12s3.5 6 9.5 6a9.7 9.7 0 0 0 2-.2"/></svg>
+                                    </button>
+                                </div>
                             </label>
                             <label>تکرار رمز عبور جدید
-                                <input type="password" id="c-confirm-pwd" name="new_password_confirm" required minlength="8" placeholder="تکرار رمز جدید">
+                                <div style="position:relative;">
+                                    <input type="password" id="c-confirm-pwd" name="new_password_confirm" required minlength="8" placeholder="تکرار رمز جدید" style="width:100%; padding-left:42px;">
+                                    <button type="button" class="pwd-toggle-btn" data-password-toggle data-target="c-confirm-pwd" style="position:absolute; left:10px; top:50%; transform:translateY(-50%); background:none; border:none; color:#94a3b8; cursor:pointer; padding:4px; z-index:4; display:flex; align-items:center;" aria-label="نمایش رمز عبور" title="نمایش/مخفی‌سازی رمز">
+                                        <svg class="payeh-login__eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="pointer-events:none;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                        <svg class="payeh-login__eye-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="display:none; pointer-events:none;"><path d="m3 3 18 18"/><path d="M10.6 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.7"/><path d="M6.7 6.7C4 8.2 2.5 12 2.5 12s3.5 6 9.5 6a9.7 9.7 0 0 0 2-.2"/></svg>
+                                    </button>
+                                </div>
                             </label>
                         </div>
                         <p id="consultant-pwd-message" class="consultant-article-hint" role="status" aria-live="polite" style="display:none;"></p>
@@ -861,7 +879,8 @@
 </div>
 
 <script src="js/curriculum-data.js?v=20261017_25"></script>
-<script src="js/consultant.js?v=20261115_2"></script>
+<script src="js/password-toggle.js?v=20261208_1"></script>
+<script src="js/consultant.js?v=20261208_1"></script>
 
 </body>
 </html>

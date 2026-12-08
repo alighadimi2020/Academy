@@ -218,7 +218,7 @@
                 <h1 id="manager-page-title">داشبورد مدیریت</h1>
             </div>
 
-            <div class="payeh-manager__profile" style="cursor: pointer;" onclick="location.hash='settings'">
+            <div class="payeh-manager__profile" id="manager-header-profile" style="cursor: pointer;">
 
                 <div class="payeh-manager__profile-text">
                     <strong id="manager-header-name">مدیر مجموعه</strong>
@@ -504,7 +504,61 @@
                     </div>
                 </div>
 
-                <div id="student-card-grid-container" class="manager-user-list-panel"><label class="manager-user-search"><span class="visually-hidden">جست‌وجوی دانش‌آموزان</span><input id="student-search" type="search" maxlength="100" placeholder="جست‌وجو با نام یا شماره موبایل"></label><p id="student-list-message" class="manager-list-message" role="status" aria-live="polite">در حال دریافت دانش‌آموزان…</p><div id="student-user-list" class="manager-user-list"></div></div>
+                <!-- Student Registration Completeness Summary Cards -->
+                <div class="manager-stats" style="margin-bottom: 18px;">
+                    <article class="manager-stat" style="cursor: pointer;" id="student-stat-card-all" data-student-filter-card="all">
+                        <div class="manager-stat__icon" style="background:#eff6ff; color:#2563eb;">
+                            <svg viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                        </div>
+                        <div>
+                            <span>کل ثبت‌نامی‌ها</span>
+                            <strong id="student-stat-all">۰</strong>
+                        </div>
+                    </article>
+
+                    <article class="manager-stat" style="cursor: pointer;" id="student-stat-card-incomplete" data-student-filter-card="incomplete">
+                        <div class="manager-stat__icon" style="background:#fff7ed; color:#ea580c;">
+                            <svg viewBox="0 0 24 24"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                        </div>
+                        <div>
+                            <span>ناقص (نیاز به تماس)</span>
+                            <strong id="student-stat-incomplete" style="color:#ea580c;">۰</strong>
+                        </div>
+                    </article>
+
+                    <article class="manager-stat" style="cursor: pointer;" id="student-stat-card-unverified" data-student-filter-card="unverified_otp">
+                        <div class="manager-stat__icon" style="background:#fef2f2; color:#dc2626;">
+                            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/></svg>
+                        </div>
+                        <div>
+                            <span>تایید پیامکی نشده</span>
+                            <strong id="student-stat-unverified" style="color:#dc2626;">۰</strong>
+                        </div>
+                    </article>
+
+                    <article class="manager-stat" style="cursor: pointer;" id="student-stat-card-complete" data-student-filter-card="complete">
+                        <div class="manager-stat__icon" style="background:#f0fdf4; color:#16a34a;">
+                            <svg viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                        </div>
+                        <div>
+                            <span>تکمیل شده</span>
+                            <strong id="student-stat-complete" style="color:#16a34a;">۰</strong>
+                        </div>
+                    </article>
+                </div>
+
+                <div id="student-card-grid-container" class="manager-user-list-panel">
+                    <div class="manager-student-filter-tabs" style="display:flex; gap:6px; background:#f1f5f9; padding:4px; border-radius:12px; margin-bottom:14px; flex-wrap:wrap;">
+                        <button type="button" class="manager-student-tab-btn is-active" data-student-filter="all" style="padding:7px 14px; border-radius:8px; font-size:12px; font-weight:800; cursor:pointer; background:#fff; border:none; color:#0f172a; box-shadow:0 1px 3px rgba(0,0,0,0.1);">همه ثبت‌نامی‌ها</button>
+                        <button type="button" class="manager-student-tab-btn" data-student-filter="incomplete" style="padding:7px 14px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; background:transparent; border:none; color:#c2410c;">ثبت‌نام ناقص (نیاز به تماس)</button>
+                        <button type="button" class="manager-student-tab-btn" data-student-filter="unverified_otp" style="padding:7px 14px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; background:transparent; border:none; color:#b91c1c;">تایید پیامکی نشده</button>
+                        <button type="button" class="manager-student-tab-btn" data-student-filter="incomplete_profile" style="padding:7px 14px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; background:transparent; border:none; color:#b45309;">پروفایل ناقص</button>
+                        <button type="button" class="manager-student-tab-btn" data-student-filter="complete" style="padding:7px 14px; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer; background:transparent; border:none; color:#15803d;">تکمیل شده</button>
+                    </div>
+                    <label class="manager-user-search"><span class="visually-hidden">جست‌وجوی دانش‌آموزان</span><input id="student-search" type="search" maxlength="100" placeholder="جست‌وجو با نام، شماره موبایل، شماره والد، کدملی یا ایمیل"></label>
+                    <p id="student-list-message" class="manager-list-message" role="status" aria-live="polite">در حال دریافت دانش‌آموزان…</p>
+                    <div id="student-user-list" class="manager-user-list"></div>
+                </div>
             </section>
 
             <section class="manager-page" id="page-conversations">
@@ -631,18 +685,20 @@
                             <div>
                                 <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">رمز عبور فعلی</label>
                                 <div style="position: relative;">
-                                    <input type="password" id="mgr-old-pwd" name="old_password" required placeholder="رمز فعلی خود را وارد کنید" style="width: 100%; padding: 10px 40px 10px 14px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 13px; outline: none; background: #f8fafc; direction: ltr; text-align: right;">
-                                    <button type="button" class="mgr-pwd-toggle" data-target="mgr-old-pwd" style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); background: none; border: none; color: #94a3b8; cursor: pointer; padding: 4px;" title="نمایش/مخفی‌سازی رمز">
-                                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                    <input type="password" id="mgr-old-pwd" name="old_password" required placeholder="رمز فعلی خود را وارد کنید" style="width: 100%; padding: 10px 14px 10px 42px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 13px; outline: none; background: #f8fafc; direction: ltr; text-align: right;">
+                                    <button type="button" class="mgr-pwd-toggle" data-password-toggle data-target="mgr-old-pwd" style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); background: none; border: none; color: #94a3b8; cursor: pointer; padding: 4px; z-index: 4; display: flex; align-items: center;" aria-label="نمایش رمز عبور" title="نمایش/مخفی‌سازی رمز">
+                                        <svg class="payeh-login__eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="pointer-events:none;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                        <svg class="payeh-login__eye-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="display:none; pointer-events:none;"><path d="m3 3 18 18"/><path d="M10.6 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.7"/><path d="M6.7 6.7C4 8.2 2.5 12 2.5 12s3.5 6 9.5 6a9.7 9.7 0 0 0 2-.2"/></svg>
                                     </button>
                                 </div>
                             </div>
                             <div>
                                 <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">رمز عبور جدید (حداقل ۸ کاراکتر)</label>
                                 <div style="position: relative;">
-                                    <input type="password" id="mgr-new-pwd" name="new_password" required minlength="8" placeholder="حداقل ۸ کاراکتر شامل حروف و اعداد" style="width: 100%; padding: 10px 40px 10px 14px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 13px; outline: none; background: #f8fafc; direction: ltr; text-align: right;">
-                                    <button type="button" class="mgr-pwd-toggle" data-target="mgr-new-pwd" style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); background: none; border: none; color: #94a3b8; cursor: pointer; padding: 4px;" title="نمایش/مخفی‌سازی رمز">
-                                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                    <input type="password" id="mgr-new-pwd" name="new_password" required minlength="8" placeholder="حداقل ۸ کاراکتر شامل حروف و اعداد" style="width: 100%; padding: 10px 14px 10px 42px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 13px; outline: none; background: #f8fafc; direction: ltr; text-align: right;">
+                                    <button type="button" class="mgr-pwd-toggle" data-password-toggle data-target="mgr-new-pwd" style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); background: none; border: none; color: #94a3b8; cursor: pointer; padding: 4px; z-index: 4; display: flex; align-items: center;" aria-label="نمایش رمز عبور" title="نمایش/مخفی‌سازی رمز">
+                                        <svg class="payeh-login__eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="pointer-events:none;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                        <svg class="payeh-login__eye-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="display:none; pointer-events:none;"><path d="m3 3 18 18"/><path d="M10.6 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.7"/><path d="M6.7 6.7C4 8.2 2.5 12 2.5 12s3.5 6 9.5 6a9.7 9.7 0 0 0 2-.2"/></svg>
                                     </button>
                                 </div>
                                 <div id="mgr-strength-container" style="display: none; margin-top: 6px;">
@@ -657,9 +713,10 @@
                             <div>
                                 <label style="display: block; font-size: 12px; font-weight: 700; color: #334155; margin-bottom: 6px;">تکرار رمز عبور جدید</label>
                                 <div style="position: relative;">
-                                    <input type="password" id="mgr-confirm-pwd" name="new_password_confirm" required minlength="8" placeholder="رمز جدید را دوباره بنویسید" style="width: 100%; padding: 10px 40px 10px 14px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 13px; outline: none; background: #f8fafc; direction: ltr; text-align: right;">
-                                    <button type="button" class="mgr-pwd-toggle" data-target="mgr-confirm-pwd" style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); background: none; border: none; color: #94a3b8; cursor: pointer; padding: 4px;" title="نمایش/مخفی‌سازی رمز">
-                                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                    <input type="password" id="mgr-confirm-pwd" name="new_password_confirm" required minlength="8" placeholder="رمز جدید را دوباره بنویسید" style="width: 100%; padding: 10px 14px 10px 42px; border: 1px solid #cbd5e1; border-radius: 10px; font-size: 13px; outline: none; background: #f8fafc; direction: ltr; text-align: right;">
+                                    <button type="button" class="mgr-pwd-toggle" data-password-toggle data-target="mgr-confirm-pwd" style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); background: none; border: none; color: #94a3b8; cursor: pointer; padding: 4px; z-index: 4; display: flex; align-items: center;" aria-label="نمایش رمز عبور" title="نمایش/مخفی‌سازی رمز">
+                                        <svg class="payeh-login__eye-open" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="pointer-events:none;"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                        <svg class="payeh-login__eye-closed" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" style="display:none; pointer-events:none;"><path d="m3 3 18 18"/><path d="M10.6 6.2A9.7 9.7 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3.1 3.7"/><path d="M6.7 6.7C4 8.2 2.5 12 2.5 12s3.5 6 9.5 6a9.7 9.7 0 0 0 2-.2"/></svg>
                                     </button>
                                 </div>
                             </div>
@@ -1024,7 +1081,8 @@
     </div>
 </div>
 
-<script src="js/manager.js?v=20261115_2"></script>
+<script src="js/password-toggle.js?v=20261208_1"></script>
+<script src="js/manager.js?v=20261208_1"></script>
 
 </body>
 </html>

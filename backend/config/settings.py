@@ -208,10 +208,10 @@ MEDIA_ROOT = BASE_DIR / "media"
 
 DATA_UPLOAD_MAX_MEMORY_SIZE = 45 * 1024 * 1024
 
-# Audit retention is bounded by age and total event count.
-AUDIT_RETENTION_DAYS = 90
-AUDIT_MAX_EVENTS = 50_000
-AUDIT_PRUNE_EVERY = 250
+# Audit retention is bounded by age (default 30 days) and total event count.
+AUDIT_RETENTION_DAYS = int(os.getenv("AUDIT_RETENTION_DAYS", "30") or 30)
+AUDIT_MAX_EVENTS = int(os.getenv("AUDIT_MAX_EVENTS", "250000") or 250000)
+AUDIT_PRUNE_EVERY = int(os.getenv("AUDIT_PRUNE_EVERY", "200") or 200)
 
 # Melipayamak Shared-Pattern SMS OTP & Anti-Bombing Rate Limits
 MELIPAYAMAK_SHARED_TOKEN = os.getenv("MELIPAYAMAK_SHARED_TOKEN", "").strip()

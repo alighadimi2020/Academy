@@ -18,6 +18,19 @@ const initStudentApp = async () => {
         return new Intl.NumberFormat("fa-IR").format(n);
     };
 
+    const safeAssetUrl = (url) => {
+        const cleaned = String(url || "").trim();
+        if (!cleaned) return "";
+        if (cleaned.startsWith("/") && !cleaned.startsWith("//")) return cleaned;
+        try {
+            const parsed = new URL(cleaned, window.location.origin);
+            if ((parsed.protocol === "https:" || parsed.protocol === "http:") && parsed.origin === window.location.origin) {
+                return parsed.href;
+            }
+        } catch {}
+        return "";
+    };
+
     const toPersianDate = (dateInput, options = {}) => {
         if (!dateInput) return "";
         try {
@@ -220,21 +233,38 @@ const initStudentApp = async () => {
             const item = document.createElement("div");
             item.className = `payeh-chat-item${chatActiveRoomId === "channel" ? " active" : ""}`;
             item.dataset.roomId = "channel";
-            item.innerHTML = `
-                <div class="payeh-chat-avatar-wrap">
-                    <div class="payeh-chat-avatar payeh-chat-avatar--channel">کا</div>
-                </div>
-                <div class="payeh-chat-item__content">
-                    <div class="payeh-chat-item__top">
-                        <span class="payeh-chat-item__name">کانال اطلاع‌رسانی پایه</span>
-                        <span class="payeh-chat-item__time">${annDate}</span>
-                    </div>
-                    <div class="payeh-chat-item__bottom">
-                        <span class="payeh-chat-item__snippet">${annSnippet}</span>
-                        <span class="payeh-chat-badge payeh-chat-badge--channel">رسمی</span>
-                    </div>
-                </div>
-            `;
+
+            const avWrap = document.createElement("div");
+            avWrap.className = "payeh-chat-avatar-wrap";
+            const av = document.createElement("div");
+            av.className = "payeh-chat-avatar payeh-chat-avatar--channel";
+            av.textContent = "کا";
+            avWrap.append(av);
+
+            const content = document.createElement("div");
+            content.className = "payeh-chat-item__content";
+            const top = document.createElement("div");
+            top.className = "payeh-chat-item__top";
+            const nameSpan = document.createElement("span");
+            nameSpan.className = "payeh-chat-item__name";
+            nameSpan.textContent = "کانال اطلاع‌رسانی پایه";
+            const timeSpan = document.createElement("span");
+            timeSpan.className = "payeh-chat-item__time";
+            timeSpan.textContent = annDate;
+            top.append(nameSpan, timeSpan);
+
+            const bottom = document.createElement("div");
+            bottom.className = "payeh-chat-item__bottom";
+            const snipSpan = document.createElement("span");
+            snipSpan.className = "payeh-chat-item__snippet";
+            snipSpan.textContent = annSnippet;
+            const badgeSpan = document.createElement("span");
+            badgeSpan.className = "payeh-chat-badge payeh-chat-badge--channel";
+            badgeSpan.textContent = "رسمی";
+            bottom.append(snipSpan, badgeSpan);
+
+            content.append(top, bottom);
+            item.append(avWrap, content);
             item.addEventListener("click", () => selectChatRoom("channel"));
             list.append(item);
         }
@@ -368,7 +398,8 @@ const initStudentApp = async () => {
 
             const tag = document.createElement("span");
             tag.className = "payeh-announcement-card__tag";
-            tag.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 17H2a3 3 0 0 0 3-3V9a7 7 0 0 1 14 0v5a3 3 0 0 0 3 3zm-8.27 4a2 2 0 0 1-3.46 0"/></svg> ${a.author_name || "مدیر مجموعه"}`;
+            tag.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 17H2a3 3 0 0 0 3-3V9a7 7 0 0 1 14 0v5a3 3 0 0 0 3 3zm-8.27 4a2 2 0 0 1-3.46 0"/></svg>`;
+            tag.append(document.createTextNode(` ${a.author_name || "مدیر مجموعه"}`));
 
             const time = document.createElement("span");
             time.className = "payeh-announcement-card__time";
@@ -1471,10 +1502,19 @@ const initStudentApp = async () => {
         if (nameEl) nameEl.textContent = consultantName;
         if (bioEl) bioEl.textContent = consultantBio;
         if (avatarEl) {
-            if (hasAssigned && assignedReq.assigned_consultant_avatar_url) {
-                avatarEl.innerHTML = `<img src="${assignedReq.assigned_consultant_avatar_url}" alt="${consultantName}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">`;
+            avatarEl.replaceChildren();
+            const safeAv = hasAssigned ? safeAssetUrl(assignedReq.assigned_consultant_avatar_url) : "";
+            if (safeAv) {
+                const img = document.createElement("img");
+                img.src = safeAv;
+                img.alt = consultantName;
+                img.style.cssText = "width:100%;height:100%;object-fit:cover;border-radius:50%;";
+                avatarEl.append(img);
             } else {
-                avatarEl.innerHTML = `<span style="font-size:22px;font-weight:800;color:#0753A8;">${consultantInitials}</span>`;
+                const sp = document.createElement("span");
+                sp.style.cssText = "font-size:22px;font-weight:800;color:#0753A8;";
+                sp.textContent = consultantInitials;
+                avatarEl.append(sp);
             }
         }
         if (planTextEl) {
@@ -1729,9 +1769,10 @@ const initStudentApp = async () => {
         const removeAvatarBtn = document.getElementById("btn-remove-student-avatar");
         const initials = name.split(" ").slice(0, 2).map(w => w[0]).join("") || "دا";
 
-        if (data.avatar_url) {
+        const safeMyAvatar = safeAssetUrl(data.avatar_url);
+        if (safeMyAvatar) {
             if (avatarImg) {
-                avatarImg.src = data.avatar_url;
+                avatarImg.src = safeMyAvatar;
                 avatarImg.style.display = "block";
             }
             if (avatarText) avatarText.style.display = "none";
@@ -1740,7 +1781,11 @@ const initStudentApp = async () => {
             ["student-header-avatar-text", "student-sidebar-avatar-text"].forEach(id => {
                 const node = document.getElementById(id);
                 if (node && node.parentElement) {
-                    node.parentElement.innerHTML = `<img src="${data.avatar_url}" alt="${name}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;">`;
+                    const img = document.createElement("img");
+                    img.src = safeMyAvatar;
+                    img.alt = name;
+                    img.style.cssText = "width:100%;height:100%;object-fit:cover;border-radius:50%;";
+                    node.parentElement.replaceChildren(img);
                 }
             });
         } else {
@@ -1974,18 +2019,6 @@ const initStudentApp = async () => {
                 }
             });
         }
-
-        // Setup Password Visibility Toggle Buttons
-        document.querySelectorAll(".pwd-toggle-btn").forEach(btn => {
-            btn.addEventListener("click", () => {
-                const targetId = btn.getAttribute("data-target");
-                const input = document.getElementById(targetId);
-                if (!input) return;
-                const isPassword = input.type === "password";
-                input.type = isPassword ? "text" : "password";
-                btn.style.color = isPassword ? "#2563eb" : "#94a3b8";
-            });
-        });
 
         // Password Strength Indicator for new password
         const newPwdInput = document.getElementById("student-new-password");
@@ -3418,7 +3451,10 @@ const initStudentApp = async () => {
 
             const topicEl = document.createElement("div");
             topicEl.className = "student-glass-card__topic";
-            topicEl.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg> <span>${x.topic || "مطالعه مباحث اصلی"}</span>`;
+            topicEl.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>`;
+            const topicTextSpan = document.createElement("span");
+            topicTextSpan.textContent = x.topic || "مطالعه مباحث اصلی";
+            topicEl.append(" ", topicTextSpan);
 
             const stats = document.createElement("div");
             stats.className = "student-glass-card__stats";
