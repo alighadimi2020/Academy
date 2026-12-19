@@ -137,6 +137,40 @@ class StudyTimerAndReportsTests(TestCase):
         self.assertFalse(StudyReport.objects.exists())
         self.assertEqual(StudyTimer.objects.get(pk=result["id"]).test_count, 15)
 
+    def test_dossier_recovers_legacy_reports_once(self):
+        from django.utils import timezone
+        today = _tehran_today()
+        common = {"student": self.student_user, "subject": "شیمی", "study_date": today}
+        now = timezone.now()
+        StudyTimer.objects.create(**common, elapsed_seconds=22, finished_at=now, notes="تمرین اول")
+        StudyTimer.objects.create(**common, elapsed_seconds=10, finished_at=now)
+        StudyTimer.objects.create(**common, elapsed_seconds=7200)
+        StudyTimer.objects.create(**common, elapsed_seconds=99, finished_at=now, is_deleted=True)
+        StudyTimer.objects.create(**common, delivered_at=now)
+        StudyTimer.objects.create(student=self.student_user, study_date=today - timedelta(days=2),
+                                  elapsed_seconds=3600, delivered_at=now, subject="ریاضی")
+        url = f"/api/consultations/study-reports/?student={self.student_user.pk}"
+        self.client.force_login(self.other_consultant_user)
+        self.assertEqual(self.client.get(url).json()["results"], [])
+        self.client.force_login(self.consultant_user)
+        for _ in range(2):
+            rows = self.client.get(url).json()["results"]
+            self.assertCountEqual([r["elapsed_seconds"] for r in rows], [10, 22, 3600])
+            self.assertEqual(StudyReport.objects.count(), 3)
+        self.client.force_login(self.student_user)
+        self.assertEqual(self.client.get("/api/consultations/ranking/").json()["my_stats"]["total_hours"], 3.01)
+
+    def test_midnight_retries_when_consultant_is_assigned_later(self):
+        self.req.delete()
+        t = StudyTimer.objects.create(student=self.student_user, study_date=_tehran_today() - timedelta(days=1),
+                                      test_count=12, subject="ریاضی")
+        self.assertEqual(deliver_pending_daily_reports(), 0)
+        t.refresh_from_db()
+        self.assertIsNone(t.delivered_at)
+        ConsultationRequest.objects.create(student=self.student_user, status="approved", assigned_consultant=self.profile)
+        self.assertEqual(deliver_pending_daily_reports(), 1)
+        self.assertEqual(StudyReport.objects.get(timer=t).test_count, 12)
+
     def test_multi_box_and_30_limit(self):
         self.client.force_login(self.student_user)
         # Create boxes up to 30

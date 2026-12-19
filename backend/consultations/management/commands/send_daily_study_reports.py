@@ -29,10 +29,12 @@ def deliver_pending_daily_reports():
                 timer.running_since = None
             if not timer.is_deleted and (timer.elapsed_seconds or timer.test_count or timer.notes.strip()):
                 consultant_id = assigned_consultant_id(timer.student_id)
-                if consultant_id:
-                    report = publish_report(timer, consultant_id)
-                    sent += 1
-                    delivered_groups.add((report.consultant, timer.student, timer.study_date))
+                if not consultant_id:
+                    timer.save(update_fields=("elapsed_seconds", "running_since", "updated_at"))
+                    continue
+                report = publish_report(timer, consultant_id)
+                sent += 1
+                delivered_groups.add((report.consultant, timer.student, timer.study_date))
             timer.delivered_at = now
             timer.save(update_fields=("elapsed_seconds", "running_since", "delivered_at", "updated_at"))
 
@@ -55,5 +57,7 @@ class Command(BaseCommand):
     help = "Send completed or paused daily study reports to consultants after Tehran midnight."
 
     def handle(self, *args, **options):
+        from consultations.reporting import recover_missing_reports
         sent = deliver_pending_daily_reports()
+        sent += recover_missing_reports()
         self.stdout.write(self.style.SUCCESS(f"Sent {sent} daily study report(s)."))

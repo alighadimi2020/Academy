@@ -1238,7 +1238,8 @@ const initConsultantApp = async () => {
             duration.className = "report-duration-chip";
             const hrs = Math.floor(report.minutes / 60);
             const mins = report.minutes % 60;
-            const durText = hrs > 0 ? (mins > 0 ? `${numberFa(hrs)} ساعت و ${numberFa(mins)} دقیقه` : `${numberFa(hrs)} ساعت`) : `${numberFa(mins)} دقیقه`;
+            const durText = report.elapsed_seconds > 0 && report.elapsed_seconds < 60
+                ? `${numberFa(report.elapsed_seconds)} ثانیه` : hrs > 0 ? (mins > 0 ? `${numberFa(hrs)} ساعت و ${numberFa(mins)} دقیقه` : `${numberFa(hrs)} ساعت`) : `${numberFa(mins)} دقیقه`;
             duration.innerHTML = `${getFormalSvgIcon("clock")} <span>${durText}</span>`;
 
             const tests = document.createElement("span");
@@ -1512,21 +1513,25 @@ const initConsultantApp = async () => {
         });
     }
 
+    let dossierReportRequest = 0;
+    document.getElementById("refresh-dossier-reports")?.addEventListener("click", loadStudyReports);
+
     async function loadStudyReports() {
         const target = document.getElementById("consultant-study-reports");
         if (!target || !plannerPicker?.value) return;
+        const seq = ++dossierReportRequest;
         target.innerHTML = `<p class="consultant-article-hint">در حال بارگذاری گزارش‌های مطالعه…</p>`;
         try {
             const studentId = plannerPicker.value;
             const response = await fetch(`/api/consultations/study-reports/?student=${encodeURIComponent(studentId)}&_t=${Date.now()}`, { credentials: "same-origin", cache: "no-store" });
             const data = await response.json();
-            if (studentId !== plannerPicker.value) return;
+            if (seq !== dossierReportRequest || studentId !== plannerPicker.value) return;
             if (!response.ok) throw new Error(data.detail || "گزارش‌ها دریافت نشد.");
             currentStudentReports = data.results || [];
             initJalaliDatePicker();
             renderStudentReportsView();
         } catch (error) {
-            showHintText(target, error.message || "خطا در دریافت گزارش‌ها");
+            if (seq === dossierReportRequest) showHintText(target, error.message || "خطا در دریافت گزارش‌ها");
         }
     }
 
@@ -1869,9 +1874,10 @@ const initConsultantApp = async () => {
                 const title = document.createElement("h3");
                 title.textContent = `${first.student_name} · ${formatJalaliDisplay(first.study_date, "full")}`;
                 const total = document.createElement("p");
-                const minutes = reports.reduce((n, r) => n + r.minutes, 0);
+                const seconds = reports.reduce((n, r) => n + (r.elapsed_seconds ?? r.minutes * 60), 0);
+                const duration = [Math.floor(seconds / 60) && `${numberFa(Math.floor(seconds / 60))} دقیقه`, seconds % 60 && `${numberFa(seconds % 60)} ثانیه`].filter(Boolean).join(" و ") || "۰ دقیقه";
                 const tests = reports.reduce((n, r) => n + r.test_count, 0);
-                total.textContent = `${numberFa(reports.length)} درس · ${numberFa(minutes)} دقیقه مطالعه · ${numberFa(tests)} تست`;
+                total.textContent = `${numberFa(reports.length)} درس · ${duration} مطالعه · ${numberFa(tests)} تست`;
                 group.append(title, total);
                 renderReportCards(group, reports, loadDailyStudyReports);
                 target.append(group);
@@ -2297,6 +2303,7 @@ const initConsultantApp = async () => {
             const paneReports = document.getElementById("dossierPaneReports");
             if (panePlanner) panePlanner.style.display = tabName === "planner" ? "block" : "none";
             if (paneReports) paneReports.style.display = tabName === "reports" ? "block" : "none";
+            if (tabName === "reports") loadStudyReports();
         });
     });
 

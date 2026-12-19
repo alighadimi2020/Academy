@@ -18,7 +18,7 @@ from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_GET, require_POST
 
 from accounts.models import User
-from .reporting import assigned_consultant_id, publish_report
+from .reporting import assigned_consultant_id, publish_report, recover_missing_reports
 from .models import (
     PLAN_CHOICES,
     ConsultantPlanPrice,
@@ -1203,8 +1203,10 @@ def study_reports(request):
     deliver_pending_daily_reports()
 
     if request.user.role == "student":
+        recover_missing_reports(student_id=request.user.pk)
         rows = StudyReport.objects.filter(student=request.user).select_related("student")
     elif request.user.role == "consultant":
+        recover_missing_reports(consultant_id=request.user.pk)
         rows = StudyReport.objects.filter(consultant=request.user).select_related("student")
         student_param = request.GET.get("student", "").strip()
         if student_param.isdigit():
@@ -1252,6 +1254,7 @@ def study_reports(request):
         results.append({
             "id": x.id,
             "timer_id": x.timer_id,
+            "elapsed_seconds": x.timer.elapsed_seconds if x.timer_id else x.minutes * 60,
             "instructions": plan.instructions if plan else "",
             "planned_tests": plan.test_count if plan else 0,
             "planned_minutes": plan.planned_minutes if plan else None,
@@ -1431,7 +1434,7 @@ def ranking_list(request):
         return error("وارد حساب کاربری شوید.", 401)
 
     from collections import defaultdict
-    from django.db.models import DateTimeField, F, Q, Sum, Value
+    from django.db.models import Case, DateTimeField, F, IntegerField, Q, Sum, Value, When
     from .study_models import StudyReport, StudyTimer
 
     metric = request.GET.get("metric", "hours").strip().lower()
@@ -1444,7 +1447,13 @@ def ranking_list(request):
     reports = StudyReport.objects.exclude(timer__is_deleted=True).filter(timer__running_since=None).order_by().values(
         "student_id", "study_date"
     ).annotate(
-        seconds=Sum("minutes") * 60, tests=Sum("test_count"),
+        # Keep exact timer seconds when the report is its rounded minute value.
+        seconds=Sum(Case(
+            When(timer__elapsed_seconds__gte=F("minutes") * 60 - 30,
+                 timer__elapsed_seconds__lt=F("minutes") * 60 + 30,
+                 then=F("timer__elapsed_seconds")),
+            default=F("minutes") * 60, output_field=IntegerField(),
+        )), tests=Sum("test_count"),
         started=Value(None, output_field=DateTimeField()),
     )
     timers = StudyTimer.objects.filter(Q(study_report__isnull=True) | Q(running_since__isnull=False), is_deleted=False)
