@@ -6,6 +6,19 @@ import sys
 
 def main():
     """Run administrative tasks."""
+    if sys.argv[1:2] == ["test"]:
+        from pathlib import Path
+        from dotenv import load_dotenv
+
+        load_dotenv(Path(__file__).with_name(".env"))
+        if os.getenv("TEST_PG_VIRTUALENV") == "1":
+            if not os.getenv("PG_CLUSTER_CONF_ROOT"):
+                os.execvp("pg_virtualenv", ["pg_virtualenv", "-t", sys.executable, *sys.argv])
+            # pg_virtualenv supplies credentials for a disposable PostgreSQL cluster.
+            for key in ("USER", "PASSWORD", "HOST", "PORT"):
+                os.environ["DB_" + key] = os.environ["PG" + key]
+            os.environ["DB_NAME"] = os.environ["PGDATABASE"]
+
     os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'config.settings')
     try:
         from django.core.management import execute_from_command_line

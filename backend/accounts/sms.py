@@ -8,7 +8,6 @@ import logging
 import math
 import secrets
 import ssl
-import threading
 import urllib.error
 import urllib.request
 from zoneinfo import ZoneInfo
@@ -24,8 +23,6 @@ logger = logging.getLogger(__name__)
 
 MELIPAYAMAK_SHARED_URL_TEMPLATE = "https://console.melipayamak.com/api/send/shared/{token}"
 TEHRAN_TZ = ZoneInfo("Asia/Tehran")
-_LOCAL_SMS_LOCK = threading.Lock()
-_LOCAL_LOGIN_LOCK = threading.Lock()
 
 
 class SMSDeliveryError(Exception):
@@ -249,20 +246,13 @@ def _advisory_lock_key(label: str) -> int:
     return int.from_bytes(hashlib.sha256(label.encode("utf-8")).digest()[:8], "big", signed=True)
 
 
-def _run_with_advisory_locks(lock_labels, local_lock, fn):
-    """Run fn inside atomic transaction guarded by PostgreSQL advisory locks or local lock."""
-    def _execute():
-        with transaction.atomic():
-            if connection.vendor == "postgresql":
-                with connection.cursor() as cursor:
-                    for label in sorted(set(lock_labels)):
-                        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [_advisory_lock_key(label)])
-            return fn()
-
-    if connection.vendor == "postgresql":
-        return _execute()
-    with local_lock:
-        return _execute()
+@transaction.atomic
+def _run_with_advisory_locks(lock_labels, fn):
+    """Acquire locks in a consistent order and hold them until commit."""
+    with connection.cursor() as cursor:
+        for label in sorted(set(lock_labels)):
+            cursor.execute("SELECT pg_advisory_xact_lock(%s)", [_advisory_lock_key(label)])
+    return fn()
 
 
 def reserve_signup_sms_slot(
@@ -276,9 +266,8 @@ def reserve_signup_sms_slot(
     """
     Atomically check limits and reserve a SignupSMSLog slot BEFORE slow HTTP SMS I/O.
 
-    Uses PostgreSQL transaction-level advisory locks across all Gunicorn workers
-    in production (and a process-level threading lock on SQLite during tests) so
-    concurrent SMS-bombing bursts cannot pass the rate check via TOCTOU races.
+    PostgreSQL advisory locks keep the limit check and reservation together
+    across concurrent workers in production and tests.
     """
     effective_now = now or timezone.now()
     clean_ip = valid_ip(ip_address) if ip_address and ip_address != "unknown" else None
@@ -302,7 +291,6 @@ def reserve_signup_sms_slot(
 
     return _run_with_advisory_locks(
         {"global_signup_sms", f"ip:{ip_hash}", f"phone:{phone_hash}"},
-        _LOCAL_SMS_LOCK,
         _reserve,
     )
 
@@ -327,15 +315,9 @@ def otp_cooldown_remaining(otp, ip_hash: str, now=None) -> int:
 def deliver_reserved_otp(log_entry, phone: str, otp_token):
     code = generate_otp_code()
     rec_id = send_melipayamak_otp(phone, code)
-    if connection.vendor == "postgresql":
-        log_entry.provider_rec_id = rec_id
-        log_entry.succeeded = True
-        log_entry.save(update_fields=["provider_rec_id", "succeeded"])
-    else:
-        with _LOCAL_SMS_LOCK:
-            log_entry.provider_rec_id = rec_id
-            log_entry.succeeded = True
-            log_entry.save(update_fields=["provider_rec_id", "succeeded"])
+    log_entry.provider_rec_id = rec_id
+    log_entry.succeeded = True
+    log_entry.save(update_fields=["provider_rec_id", "succeeded"])
     return code, hash_otp_code(otp_token, phone, code)
 
 
@@ -456,7 +438,6 @@ def record_login_attempt(
 
     return _run_with_advisory_locks(
         {f"login_ip:{ip_hash}", f"login_id:{ident_hash}"},
-        _LOCAL_LOGIN_LOCK,
         _record,
     )
 
