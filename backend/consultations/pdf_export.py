@@ -423,7 +423,7 @@ def generate_weekly_plan_pdf(
             break
 
     now_local = timezone.localtime(timezone.now())
-    generated_str = f"تاریخ دریافت: {format_jalali_day(now_local.date(), with_year=True)} · paye.academy"
+    generated_str = f"تاریخ دریافت: {format_jalali_day(now_local.date(), with_year=True)}  |  paye.academy"
 
     buffer = BytesIO()
     c = canvas.Canvas(buffer, pagesize=landscape(A4))
@@ -544,6 +544,352 @@ def generate_weekly_plan_pdf(
         )
 
         if page_idx < total_pages:
+            c.showPage()
+
+    c.save()
+    return buffer.getvalue()
+
+
+def generate_study_report_pdf(
+    *,
+    student,
+    consultant_name: str,
+    reports,
+    period_label: str = "",
+    feedbacks=None,
+) -> bytes:
+    """Render a portrait A4 Persian RTL study report PDF grouped by date with KPI summary and optional feedback."""
+    font_reg, font_bold = _ensure_fonts()
+    page_w, page_h = A4  # portrait (595.28 x 841.89 pt) - ideal for Telegram mobile viewing
+    margin_x = 24.0
+    margin_top = 22.0
+    margin_bottom = 22.0
+    usable_w = page_w - 2 * margin_x
+    footer_h = 18.0
+    content_bottom_y = margin_bottom + footer_h + 6.0
+
+    reports_list = list(reports or [])
+    feedbacks_list = list(feedbacks or [])
+
+    feedbacks_by_date: dict[date, list] = {}
+    for fb in feedbacks_list:
+        d = getattr(fb, "study_date", None)
+        if d:
+            feedbacks_by_date.setdefault(d, []).append(fb)
+
+    grouped_by_date: dict[date, list] = {}
+    for r in reports_list:
+        d = getattr(r, "study_date", None)
+        if d:
+            grouped_by_date.setdefault(d, []).append(r)
+
+    sorted_dates = sorted(grouped_by_date.keys(), reverse=True)
+    total_minutes = sum(int(getattr(r, "minutes", 0) or 0) for r in reports_list)
+    total_tests = sum(int(getattr(r, "test_count", 0) or 0) for r in reports_list)
+    total_records = len(reports_list)
+    total_days = len(sorted_dates)
+
+    grade_labels = dict(getattr(student, "GRADE_CHOICES", ()))
+    major_labels = dict(getattr(student, "MAJOR_CHOICES", ()))
+    student_name = (getattr(student, "full_name", "") or getattr(student, "phone", "") or "دانش‌آموز").strip()
+    student_phone = (getattr(student, "phone", "") or "").strip()
+
+    meta_parts = [f"دانش‌آموز: {student_name}"]
+    if student_phone:
+        meta_parts.append(f"شماره: {student_phone}")
+    if getattr(student, "grade", ""):
+        meta_parts.append(grade_labels.get(student.grade, student.grade))
+    if getattr(student, "major", ""):
+        meta_parts.append(f"رشته {major_labels.get(student.major, student.major)}")
+    if consultant_name:
+        meta_parts.append(f"مشاور: {consultant_name}")
+    student_meta_line = "  |  ".join(meta_parts)
+
+    if not period_label:
+        if len(sorted_dates) == 1:
+            d0 = sorted_dates[0]
+            wd_name = WEEKDAY_NAMES[(d0.weekday() + 2) % 7]
+            period_label = f"{wd_name} {format_jalali_day(d0, with_year=True)}"
+        elif len(sorted_dates) > 1:
+            period_label = (
+                f"از {format_jalali_day(sorted_dates[-1], with_year=True)} "
+                f"تا {format_jalali_day(sorted_dates[0], with_year=True)}"
+            )
+        else:
+            period_label = "بدون گزارش ثبت‌شده"
+
+    logo_path = Path(settings.BASE_DIR).parent / "assets" / "images" / "logo.png"
+    logo_reader = None
+    if logo_path.is_file():
+        try:
+            logo_reader = ImageReader(str(logo_path))
+        except Exception:
+            logo_reader = None
+
+    # Pre-build vertical blocks (day header, report row cards, feedback cards)
+    blocks = []
+    inner_w = usable_w - 28.0
+    color_idx = 0
+    if not sorted_dates:
+        blocks.append({"kind": "empty", "height": 58.0})
+    else:
+        for d in sorted_dates:
+            day_rows = grouped_by_date[d]
+            day_mins = sum(int(getattr(r, "minutes", 0) or 0) for r in day_rows)
+            day_tests = sum(int(getattr(r, "test_count", 0) or 0) for r in day_rows)
+            wd_name = WEEKDAY_NAMES[(d.weekday() + 2) % 7]
+            blocks.append({
+                "kind": "day_header",
+                "height": 28.0,
+                "date_label": f"{wd_name}  —  {format_jalali_day(d, with_year=True)}",
+                "summary": (
+                    f"{format_duration_persian(day_mins)}"
+                    + (f"  |  {to_persian_digits(day_tests)} تست" if day_tests else "")
+                    + f"  |  {to_persian_digits(len(day_rows))} مورد"
+                ),
+            })
+            for r in day_rows:
+                palette = PLANNER_COLORS[COLOR_KEYS[color_idx % len(COLOR_KEYS)]]
+                color_idx += 1
+                subj = (getattr(r, "subject", "") or "درس").strip()
+                topic = (getattr(r, "topic", "") or "").strip()
+                title_txt = f"{subj} — {topic}" if topic else subj
+                if int(getattr(r, "manual_edits", 0) or 0) > 0:
+                    title_txt += " (اصلاح دستی)"
+                title_lines = wrap_rtl_lines(title_txt, font_bold, 9.6, inner_w - 140.0, max_lines=3)
+                note_lines = wrap_rtl_lines(getattr(r, "notes", "") or "", font_reg, 8.2, inner_w, max_lines=10)
+                title_h = max(1, len(title_lines)) * 13.0
+                note_h = (len(note_lines) * 11.2 + 5.0) if note_lines else 0.0
+                card_h = 8.0 + max(title_h, 16.0) + note_h + 8.0
+                blocks.append({
+                    "kind": "report_card",
+                    "height": card_h,
+                    "palette": palette,
+                    "title_lines": title_lines,
+                    "note_lines": note_lines,
+                    "duration": format_duration_persian(int(getattr(r, "minutes", 0) or 0)),
+                    "tests": int(getattr(r, "test_count", 0) or 0),
+                })
+            for fb in feedbacks_by_date.get(d, []):
+                fb_text = (getattr(fb, "feedback_text", "") or "").strip()
+                if getattr(fb, "voice_file", None):
+                    dur = int(getattr(fb, "voice_duration", 0) or 0)
+                    fb_text = (fb_text + f" [پیام صوتی: {to_persian_digits(dur)} ثانیه]").strip()
+                fb_lines = wrap_rtl_lines(f"بازخورد مشاور: {fb_text}", font_reg, 8.1, inner_w, max_lines=8)
+                fb_h = 6.0 + max(1, len(fb_lines)) * 11.2 + 6.0
+                blocks.append({
+                    "kind": "feedback",
+                    "height": fb_h,
+                    "lines": fb_lines,
+                })
+
+    # Paginate blocks
+    full_header_h = 74.0
+    kpi_h = 46.0
+    compact_header_h = 40.0
+
+    pages = []
+    idx = 0
+    page_num = 1
+    while idx < len(blocks):
+        top_offset = (full_header_h + 10.0 + kpi_h + 12.0) if page_num == 1 else (compact_header_h + 12.0)
+        avail_h = (page_h - margin_top - top_offset) - content_bottom_y
+        page_blocks = []
+        used_h = 0.0
+        while idx < len(blocks):
+            blk = blocks[idx]
+            gap = 6.0 if page_blocks else 0.0
+            if blk["kind"] == "day_header" and page_blocks and idx + 1 < len(blocks):
+                # Keep day header with at least its first card
+                if used_h + gap + blk["height"] + 6.0 + blocks[idx + 1]["height"] > avail_h:
+                    break
+            if page_blocks and used_h + gap + blk["height"] > avail_h:
+                break
+            page_blocks.append(blk)
+            used_h += gap + blk["height"]
+            idx += 1
+        pages.append(page_blocks)
+        page_num += 1
+
+    now_local = timezone.localtime(timezone.now())
+    generated_str = f"تاریخ دریافت: {format_jalali_day(now_local.date(), with_year=True)}  |  paye.academy"
+
+    buffer = BytesIO()
+    c = canvas.Canvas(buffer, pagesize=A4)
+    c.setTitle(f"گزارش کار مطالعه {student_name}")
+    c.setAuthor("آکادمی پایه")
+
+    total_pages = len(pages)
+    for p_idx, page_blocks in enumerate(pages, start=1):
+        if p_idx == 1:
+            hdr_y = page_h - margin_top - full_header_h
+            c.setFillColor(colors.HexColor("#f8fafc"))
+            c.setStrokeColor(colors.HexColor("#dbe5f0"))
+            c.setLineWidth(1)
+            c.roundRect(margin_x, hdr_y, usable_w, full_header_h, 10, stroke=1, fill=1)
+
+            c.setFillColor(colors.HexColor("#0b3dff"))
+            c.roundRect(margin_x + usable_w - 5.0, hdr_y + 7.0, 4.0, full_header_h - 14.0, 2, stroke=0, fill=1)
+
+            right_edge = margin_x + usable_w - 14.0
+            if logo_reader is not None:
+                iw, ih = logo_reader.getSize()
+                target_h = 34.0
+                target_w = (iw / ih) * target_h if ih else 56.0
+                logo_x = right_edge - target_w
+                logo_y = hdr_y + (full_header_h - target_h) / 2.0
+                c.drawImage(logo_reader, logo_x, logo_y, width=target_w, height=target_h, mask="auto")
+                right_edge = logo_x - 10.0
+
+            c.setFillColor(colors.HexColor("#0f172a"))
+            c.setFont(font_bold, 13.0)
+            c.drawRightString(right_edge, hdr_y + full_header_h - 24.0, shape_rtl("گزارش کار مطالعهٔ دانش‌آموز"))
+
+            meta_lines = wrap_rtl_lines(student_meta_line, font_reg, 8.6, right_edge - margin_x - 16.0, max_lines=2)
+            for li, line in enumerate(meta_lines):
+                c.setFillColor(colors.HexColor("#334155"))
+                c.setFont(font_reg, 8.6)
+                c.drawRightString(right_edge, hdr_y + full_header_h - 42.0 - li * 12.0, line)
+
+            # Period pill on bottom-left of header? Wait: keep crisp row below title
+            period_txt = shape_rtl(f"بازه: {period_label}")
+            pw = min(220.0, max(120.0, pdfmetrics.stringWidth(period_txt, font_bold, 8.0) + 18.0))
+            c.setFillColor(colors.HexColor("#eaf1ff"))
+            c.setStrokeColor(colors.HexColor("#bfdbfe"))
+            c.setLineWidth(0.7)
+            c.roundRect(margin_x + 12.0, hdr_y + full_header_h - 26.0, pw, 18.0, 6, stroke=1, fill=1)
+            c.setFillColor(colors.HexColor("#0834d6"))
+            c.setFont(font_bold, 8.0)
+            c.drawCentredString(margin_x + 12.0 + pw / 2.0, hdr_y + full_header_h - 19.5, period_txt)
+
+            # KPI summary strip
+            kpi_y = hdr_y - 10.0 - kpi_h
+            kpis = [
+                ("مجموع زمان مطالعه", format_duration_persian(total_minutes), "#e4efff", "#1e40af"),
+                ("مجموع تست‌ها", f"{to_persian_digits(total_tests)} تست", "#e3f7ec", "#14532d"),
+                ("تعداد گزارش‌ها", f"{to_persian_digits(total_records)} مورد", "#efe7ff", "#4c1d95"),
+                ("روزهای دارای گزارش", f"{to_persian_digits(total_days)} روز", "#fff4c9", "#713f12"),
+            ]
+            gap = 8.0
+            kw = (usable_w - gap * 3) / 4.0
+            for ki, (label, val, bg_hex, fg_hex) in enumerate(kpis):
+                kx = margin_x + (3 - ki) * (kw + gap)
+                c.setFillColor(colors.HexColor(bg_hex))
+                c.setStrokeColor(colors.HexColor("#dbe5f0"))
+                c.setLineWidth(0.6)
+                c.roundRect(kx, kpi_y, kw, kpi_h, 8, stroke=1, fill=1)
+                c.setFillColor(colors.HexColor("#475569"))
+                c.setFont(font_reg, 7.6)
+                c.drawCentredString(kx + kw / 2.0, kpi_y + kpi_h - 15.0, shape_rtl(label))
+                c.setFillColor(colors.HexColor(fg_hex))
+                c.setFont(font_bold, 10.2)
+                c.drawCentredString(kx + kw / 2.0, kpi_y + 11.5, shape_rtl(val))
+
+            curr_y = kpi_y - 12.0
+        else:
+            hdr_y = page_h - margin_top - compact_header_h
+            c.setFillColor(colors.HexColor("#f8fafc"))
+            c.setStrokeColor(colors.HexColor("#dbe5f0"))
+            c.setLineWidth(0.8)
+            c.roundRect(margin_x, hdr_y, usable_w, compact_header_h, 8, stroke=1, fill=1)
+            c.setFillColor(colors.HexColor("#0f172a"))
+            c.setFont(font_bold, 10.2)
+            c.drawRightString(
+                margin_x + usable_w - 14.0,
+                hdr_y + 15.0,
+                shape_rtl(f"ادامه گزارش کار مطالعه · {student_name} (صفحه {to_persian_digits(p_idx)})"),
+            )
+            c.setFillColor(colors.HexColor("#475569"))
+            c.setFont(font_reg, 8.2)
+            c.drawString(margin_x + 14.0, hdr_y + 15.5, shape_rtl(period_label))
+            curr_y = hdr_y - 12.0
+
+        for blk in page_blocks:
+            bh = blk["height"]
+            by = curr_y - bh
+            kind = blk["kind"]
+
+            if kind == "empty":
+                c.setFillColor(colors.HexColor("#f8fafc"))
+                c.setStrokeColor(colors.HexColor("#cbd5e1"))
+                c.roundRect(margin_x, by, usable_w, bh, 8, stroke=1, fill=1)
+                c.setFillColor(colors.HexColor("#64748b"))
+                c.setFont(font_reg, 10.0)
+                c.drawCentredString(margin_x + usable_w / 2.0, by + 25.0, shape_rtl("هنوز گزارشی در این بازه ثبت نشده است."))
+            elif kind == "day_header":
+                c.setFillColor(colors.HexColor("#eef4ff"))
+                c.setStrokeColor(colors.HexColor("#c7d9ff"))
+                c.setLineWidth(0.7)
+                c.roundRect(margin_x, by, usable_w, bh, 6, stroke=1, fill=1)
+                c.setFillColor(colors.HexColor("#0f172a"))
+                c.setFont(font_bold, 9.6)
+                c.drawRightString(margin_x + usable_w - 12.0, by + 9.5, shape_rtl(blk["date_label"]))
+                c.setFillColor(colors.HexColor("#1d4ed8"))
+                c.setFont(font_bold, 8.4)
+                c.drawString(margin_x + 12.0, by + 9.8, shape_rtl(blk["summary"]))
+            elif kind == "report_card":
+                pal = blk["palette"]
+                c.setFillColor(colors.HexColor(pal["bg"]))
+                c.setStrokeColor(colors.HexColor(pal["border"]))
+                c.setLineWidth(0.75)
+                c.roundRect(margin_x, by, usable_w, bh, 7, stroke=1, fill=1)
+                # Right accent stripe
+                c.setFillColor(colors.HexColor(pal["accent"]))
+                c.roundRect(margin_x + usable_w - 4.5, by + 4.0, 3.5, bh - 8.0, 1.5, stroke=0, fill=1)
+
+                # Duration & test pill on the left
+                stat_str = blk["duration"] + (f" | {to_persian_digits(blk['tests'])} تست" if blk["tests"] else "")
+                stat_rtl = shape_rtl(stat_str)
+                pill_w = min(155.0, max(82.0, pdfmetrics.stringWidth(stat_rtl, font_bold, 7.6) + 16.0))
+                pill_x = margin_x + 10.0
+                pill_y = curr_y - 23.0
+                c.setFillColor(colors.HexColor(pal["pill_bg"]))
+                c.roundRect(pill_x, pill_y, pill_w, 16.0, 5, stroke=0, fill=1)
+                c.setFillColor(colors.HexColor(pal["pill_fg"]))
+                c.setFont(font_bold, 7.6)
+                c.drawCentredString(pill_x + pill_w / 2.0, pill_y + 4.8, stat_rtl)
+
+                # Title lines on the right
+                tx = margin_x + usable_w - 13.0
+                ty = curr_y - 17.5
+                c.setFillColor(colors.HexColor(pal["title"]))
+                c.setFont(font_bold, 9.6)
+                for line in blk["title_lines"]:
+                    c.drawRightString(tx, ty, line)
+                    ty -= 13.0
+
+                if blk["note_lines"]:
+                    ty -= 2.0
+                    c.setFillColor(colors.HexColor("#334155"))
+                    c.setFont(font_reg, 8.2)
+                    for line in blk["note_lines"]:
+                        c.drawRightString(tx, ty, line)
+                        ty -= 11.2
+            elif kind == "feedback":
+                c.setFillColor(colors.HexColor("#f0fdf4"))
+                c.setStrokeColor(colors.HexColor("#bbf7d0"))
+                c.setLineWidth(0.7)
+                c.roundRect(margin_x + 10.0, by, usable_w - 10.0, bh, 6, stroke=1, fill=1)
+                ty = curr_y - 14.0
+                c.setFillColor(colors.HexColor("#166534"))
+                c.setFont(font_reg, 8.1)
+                for line in blk["lines"]:
+                    c.drawRightString(margin_x + usable_w - 12.0, ty, line)
+                    ty -= 11.2
+
+            curr_y = by - 6.0
+
+        # Footer
+        c.setFillColor(colors.HexColor("#64748b"))
+        c.setFont(font_reg, 7.8)
+        c.drawRightString(page_w - margin_x, margin_bottom, shape_rtl(generated_str))
+        c.drawString(
+            margin_x,
+            margin_bottom,
+            shape_rtl(f"صفحه {to_persian_digits(p_idx)} از {to_persian_digits(total_pages)}"),
+        )
+
+        if p_idx < total_pages:
             c.showPage()
 
     c.save()

@@ -474,3 +474,264 @@ class WeeklyPlanPdfExportTests(TestCase):
         self.assertEqual(res.status_code, 200)
         self.assertTrue(res.content.startswith(b"%PDF-"))
         self.assertGreater(res.content.count(b"/Type /Page\n") + res.content.count(b"/Type /Page "), 1)
+
+
+class TelegramConsultantBotTests(TestCase):
+    def setUp(self):
+        from django.core.cache import cache
+        from .study_models import StudyReport, StudyReportFeedback, StudySession
+        from .telegram_service import _saturday_of, _tehran_today
+
+        cache.clear()
+        self.today = _tehran_today()
+        self.this_sat = _saturday_of(self.today)
+
+        self.consultant = User.objects.create_user(
+            phone="09120001010", password="ConsPass!2026", full_name="دکتر مریم احمدی", role="consultant"
+        )
+        self.other_consultant = User.objects.create_user(
+            phone="09120001011", password="OtherPass!2026", full_name="دکتر حسین کریمی", role="consultant"
+        )
+        self.student = User.objects.create_user(
+            phone="09120002020", password="StuPass!2026", full_name="سارا مرادی", role="student", grade="12", major="experimental"
+        )
+        self.other_student = User.objects.create_user(
+            phone="09120002021", password="StuPass!2026", full_name="نیما جلالی", role="student", grade="11", major="math"
+        )
+        self.cons_profile, _ = ConsultantProfile.objects.get_or_create(user=self.consultant)
+        self.other_profile, _ = ConsultantProfile.objects.get_or_create(user=self.other_consultant)
+
+        ConsultationRequest.objects.create(
+            student=self.student,
+            plan="vip",
+            status=ConsultationRequest.Status.APPROVED,
+            assigned_consultant=self.cons_profile,
+        )
+        ConsultationRequest.objects.create(
+            student=self.other_student,
+            plan="vip",
+            status=ConsultationRequest.Status.APPROVED,
+            assigned_consultant=self.other_profile,
+        )
+        StudySession.objects.create(
+            student=self.student,
+            consultant=self.consultant,
+            weekday=0,
+            subject="زیست‌شناسی - فصل ۳",
+            mode="test",
+            test_count=40,
+            planned_minutes=120,
+            instructions="مرور نکات و تست‌های نشان‌دار",
+            color="mint",
+            week_start_date=self.this_sat,
+        )
+        StudyReport.objects.create(
+            student=self.student,
+            consultant=self.consultant,
+            study_date=self.today,
+            subject="شیمی دوازدهم",
+            topic="اسید و باز",
+            minutes=95,
+            test_count=35,
+            notes="تسلط خوب روی محاسبات pH",
+        )
+        StudyReportFeedback.objects.create(
+            student=self.student,
+            consultant=self.consultant,
+            study_date=self.today,
+            feedback_text="عالی پیش رفتی، فردا تست‌های ترکیبی اضافه کن.",
+            source="panel",
+        )
+
+    def _msg_update(self, chat_id, text, msg_id=1, **extra):
+        msg = {"message_id": msg_id, "chat": {"id": chat_id}, "from": {"id": chat_id}, "text": text}
+        msg.update(extra)
+        return {"message": msg}
+
+    def _cb_update(self, chat_id, data, msg_id=10, cq_id="cq1"):
+        return {
+            "callback_query": {
+                "id": cq_id,
+                "from": {"id": chat_id},
+                "data": data,
+                "message": {"message_id": msg_id, "chat": {"id": chat_id}},
+            }
+        }
+
+    def test_unauthenticated_blocked_and_prompted(self):
+        from unittest.mock import patch
+        from .telegram_service import process_telegram_update
+
+        with patch("consultations.telegram_service.call_telegram_api", return_value={"ok": True, "result": {"message_id": 1}}):
+            res = process_telegram_update(self._cb_update(555001, f"plan_pdf:{self.student.id}:{self.this_sat.isoformat()}"))
+            self.assertEqual(res["status"], "unauthorized_callback")
+
+            res2 = process_telegram_update(self._msg_update(555001, "/start"))
+            self.assertEqual(res2["status"], "welcome_only")
+
+    def test_login_with_persian_phone_deletes_password_and_links_chat(self):
+        from unittest.mock import patch
+        from .telegram_service import process_telegram_update
+
+        sent_calls = []
+
+        def fake_api(method, payload=None, timeout=25):
+            sent_calls.append((method, payload))
+            return {"ok": True, "result": {"message_id": 100 + len(sent_calls)}}
+
+        with patch("consultations.telegram_service.call_telegram_api", side_effect=fake_api):
+            self.assertEqual(process_telegram_update(self._cb_update(777001, "start_login"))["status"], "await_username")
+            # Persian digits +98 normalized
+            self.assertEqual(process_telegram_update(self._msg_update(777001, "۰۹۱۲۰۰۰۱۰۱۰", msg_id=2))["status"], "await_password")
+            res = process_telegram_update(self._msg_update(777001, "ConsPass!2026", msg_id=3))
+            self.assertEqual(res["status"], "login_success")
+
+        self.cons_profile.refresh_from_db()
+        self.assertEqual(self.cons_profile.telegram_chat_id, 777001)
+        # Ensure password message (msg_id=3) was immediately deleted
+        self.assertTrue(any(m == "deleteMessage" and p.get("message_id") == 3 for m, p in sent_calls))
+
+    def test_login_lockout_and_student_role_rejected(self):
+        from unittest.mock import patch
+        from .telegram_service import BOT_LOGIN_MAX_FAILS, process_telegram_update
+
+        with patch("consultations.telegram_service.call_telegram_api", return_value={"ok": True, "result": {"message_id": 1}}):
+            # Student cannot log in to consultant bot
+            process_telegram_update(self._msg_update(777002, "/login"))
+            process_telegram_update(self._msg_update(777002, self.student.phone))
+            self.assertEqual(process_telegram_update(self._msg_update(777002, "StuPass!2026", msg_id=9))["status"], "login_failed")
+
+            # Brute-force lockout after MAX_FAILS
+            for i in range(BOT_LOGIN_MAX_FAILS - 1):
+                process_telegram_update(self._msg_update(777002, "/login"))
+                process_telegram_update(self._msg_update(777002, self.consultant.phone))
+                process_telegram_update(self._msg_update(777002, f"wrong{i}", msg_id=20 + i))
+
+            res_locked = process_telegram_update(self._msg_update(777002, "/login"))
+            self.assertEqual(res_locked["status"], "login_locked")
+
+    def test_consultant_receives_report_pdf_and_schedule_pdf_and_idor_blocked(self):
+        from unittest.mock import patch
+        from .study_models import StudyReportFeedback, TelegramReportLog
+        from .telegram_service import process_telegram_update
+
+        self.cons_profile.telegram_chat_id = 888001
+        self.cons_profile.save(update_fields=("telegram_chat_id",))
+
+        uploaded_docs = []
+        msg_counter = {"n": 500}
+
+        def fake_api(method, payload=None, timeout=25):
+            msg_counter["n"] += 1
+            return {"ok": True, "result": {"message_id": msg_counter["n"]}}
+
+        def fake_multipart(method, fields, files, timeout=40):
+            uploaded_docs.append((method, fields, files))
+            msg_counter["n"] += 1
+            return {"ok": True, "result": {"message_id": msg_counter["n"]}}
+
+        with patch("consultations.telegram_service.call_telegram_api", side_effect=fake_api), patch(
+            "consultations.telegram_service.call_telegram_multipart", side_effect=fake_multipart
+        ):
+            # Cross-consultant IDOR blocked
+            self.assertEqual(
+                process_telegram_update(self._cb_update(888001, f"stu:{self.other_student.id}"))["status"],
+                "forbidden_student",
+            )
+            self.assertEqual(
+                process_telegram_update(self._cb_update(888001, f"rep_last:{self.other_student.id}"))["status"],
+                "forbidden_student",
+            )
+            self.assertEqual(
+                process_telegram_update(self._cb_update(888001, f"plan_pdf:{self.other_student.id}:{self.this_sat.isoformat()}"))["status"],
+                "forbidden_student",
+            )
+
+            # Authorized consultant requests last day study report + PDF
+            res_rep = process_telegram_update(self._cb_update(888001, f"rep_last:{self.student.id}"))
+            self.assertEqual(res_rep["status"], "report_last_sent")
+            self.assertEqual(len(uploaded_docs), 1)
+            rep_fname, rep_bytes, rep_ctype = uploaded_docs[0][2]["document"]
+            self.assertEqual(rep_ctype, "application/pdf")
+            self.assertTrue(rep_bytes.startswith(b"%PDF-"))
+            self.assertIn("study-report-", rep_fname)
+
+            # Authorized consultant requests weekly plan PDF
+            res_plan = process_telegram_update(self._cb_update(888001, f"plan_pdf:{self.student.id}:{self.this_sat.isoformat()}"))
+            self.assertEqual(res_plan["status"], "plan_pdf_sent")
+            self.assertEqual(len(uploaded_docs), 2)
+            plan_fname, plan_bytes, _ = uploaded_docs[1][2]["document"]
+            self.assertTrue(plan_bytes.startswith(b"%PDF-"))
+            self.assertIn("weekly-plan-", plan_fname)
+
+            # Unauthorized chat cannot reply feedback to consultant's report
+            log_entry = TelegramReportLog.objects.filter(consultant=self.consultant, student=self.student).first()
+            self.assertIsNotNone(log_entry)
+            res_spoof = process_telegram_update(
+                self._msg_update(999999, "فیدبک جعلی", msg_id=900, reply_to_message={"message_id": log_entry.telegram_message_id})
+            )
+            self.assertEqual(res_spoof["status"], "feedback_unauthorized")
+
+            # Authorized consultant reply records feedback
+            res_fb = process_telegram_update(
+                self._msg_update(888001, "آفرین ادامه بده", msg_id=901, reply_to_message={"message_id": log_entry.telegram_message_id})
+            )
+            self.assertEqual(res_fb["status"], "feedback_saved")
+            self.assertTrue(StudyReportFeedback.objects.filter(telegram_message_id=901, student=self.student).exists())
+
+            # Spoofed contact rejected
+            res_contact = process_telegram_update(
+                self._msg_update(999888, "", msg_id=902, contact={"phone_number": self.consultant.phone, "user_id": 12345})
+            )
+            self.assertEqual(res_contact["status"], "contact_spoof_rejected")
+
+            # Logout disconnects
+            self.assertEqual(process_telegram_update(self._cb_update(888001, "logout_do"))["status"], "logged_out")
+            self.cons_profile.refresh_from_db()
+            self.assertIsNone(self.cons_profile.telegram_chat_id)
+
+    def test_webhook_secret_timing_safe_and_multipage_report_pdf(self):
+        from django.test import override_settings
+        from .pdf_export import generate_study_report_pdf
+        from .study_models import StudyReport
+
+        with override_settings(TELEGRAM_WEBHOOK_SECRET="top-secret-123"):
+            r_bad = self.client.post(
+                "/api/consultations/telegram/webhook/",
+                data="{}",
+                content_type="application/json",
+                HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN="wrong",
+            )
+            self.assertEqual(r_bad.status_code, 403)
+            r_ok = self.client.post(
+                "/api/consultations/telegram/webhook/",
+                data="{}",
+                content_type="application/json",
+                HTTP_X_TELEGRAM_BOT_API_SECRET_TOKEN="top-secret-123",
+            )
+            self.assertEqual(r_ok.status_code, 200)
+
+        # Generate multi-page study report PDF
+        many_reports = []
+        for i in range(18):
+            many_reports.append(
+                StudyReport.objects.create(
+                    student=self.student,
+                    consultant=self.consultant,
+                    study_date=self.today - timedelta(days=i % 5),
+                    subject=f"فیزیک و ریاضی مبحث {i + 1}",
+                    topic="حرکت‌شناسی و دینامیک",
+                    minutes=75,
+                    test_count=25,
+                    notes="توضیح خط اول درباره مطالعه\nخط دوم جمع‌بندی نکات مهم",
+                    manual_edits=1 if i % 4 == 0 else 0,
+                )
+            )
+        pdf_bytes = generate_study_report_pdf(
+            student=self.student,
+            consultant_name=self.consultant.full_name,
+            reports=many_reports,
+            period_label="۳۰ روز اخیر",
+        )
+        self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
+        self.assertGreater(pdf_bytes.count(b"/Type /Page\n") + pdf_bytes.count(b"/Type /Page "), 1)

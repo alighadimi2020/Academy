@@ -1,3 +1,5 @@
+import hmac
+from html import escape
 import json
 import secrets
 from django.conf import settings
@@ -23,7 +25,7 @@ def telegram_webhook(request):
     secret = getattr(settings, "TELEGRAM_WEBHOOK_SECRET", "").strip()
     if secret:
         header_secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
-        if header_secret != secret:
+        if not hmac.compare_digest(header_secret, secret):
             return JsonResponse({"detail": "Forbidden"}, status=403)
 
     try:
@@ -84,12 +86,12 @@ def consultant_telegram_test(request):
     if not profile.telegram_chat_id:
         return JsonResponse({"detail": "حساب تلگرام شما متصل نیست."}, status=400)
 
-    name = request.user.full_name or "مشاور"
+    name = escape(request.user.full_name or "مشاور")
     test_text = (
         f"🧪 <b>پیام آزمایشی آکادمی</b>\n\n"
         f"همکار گرامی جناب/سرکار {name}،\n"
         "اتصال تلگرام شما با پنل مشاور فعال و برقرار است.\n"
-        "گزارش‌های شبانه مطالعهٔ دانش‌آموزان به این صفحه ارسال خواهد شد."
+        "گزارش‌های شبانه مطالعهٔ دانش‌آموزان همراه با فایل PDF به این صفحه ارسال خواهد شد."
     )
     res = send_telegram_message(profile.telegram_chat_id, test_text)
     if res.get("ok"):
