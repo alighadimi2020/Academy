@@ -908,6 +908,7 @@ def study_timers_today(request):
             "running": bool(x.running_since),
             "finished": bool(x.finished_at),
             "delivered": bool(x.delivered_at),
+            "test_count": x.test_count,
             "notes": x.notes,
             "manual_edits": x.manual_edits,
             "edits_remaining": max(0, 5 - x.manual_edits),
@@ -961,6 +962,7 @@ def study_timer_create_box(request):
         "running": False,
         "finished": False,
         "delivered": False,
+        "test_count": 0,
         "notes": "",
         "manual_edits": 0,
         "edits_remaining": 5,
@@ -1018,6 +1020,12 @@ def study_timer_action(request):
         if timer.delivered_at:
             return error("گزارش این درس ساعت ۱۲ شب ارسال شده و قابل ویرایش نیست.", 409)
 
+        if "test_count" in data:
+            tests = data["test_count"]
+            if type(tests) is not int or not 0 <= tests <= 5000:
+                return error("تعداد تست باید عدد صحیح بین صفر و ۵۰۰۰ باشد.", 400)
+            timer.test_count = tests
+
         now = timezone.now()
         if action == "edit":
             if timer.running_since:
@@ -1049,7 +1057,7 @@ def study_timer_action(request):
                     timer.elapsed_seconds = new_seconds
                     timer.manual_edits += 1
 
-            timer.save(update_fields=("elapsed_seconds", "running_since", "notes", "subject", "topic", "manual_edits", "updated_at"))
+            timer.save(update_fields=("elapsed_seconds", "running_since", "notes", "test_count", "subject", "topic", "manual_edits", "updated_at"))
             return JsonResponse({
                 "id": timer.id,
                 "subject": timer.subject,
@@ -1058,6 +1066,7 @@ def study_timer_action(request):
                 "running": bool(timer.running_since),
                 "finished": bool(timer.finished_at),
                 "delivered": bool(timer.delivered_at),
+                "test_count": timer.test_count,
                 "notes": timer.notes,
                 "manual_edits": timer.manual_edits,
                 "edits_remaining": max(0, 5 - timer.manual_edits),
@@ -1096,6 +1105,7 @@ def study_timer_action(request):
         "running": bool(timer.running_since),
         "finished": bool(timer.finished_at),
         "delivered": bool(timer.delivered_at),
+        "test_count": timer.test_count,
         "notes": timer.notes,
         "manual_edits": timer.manual_edits,
         "edits_remaining": max(0, 5 - timer.manual_edits),
@@ -1338,43 +1348,52 @@ def ranking_list(request):
     if not request.user.is_authenticated or not request.user.is_active:
         return error("وارد حساب کاربری شوید.", 401)
 
-    from .study_models import StudyReport
-    from accounts.models import User
-    from django.db.models import Sum, Count
+    from collections import defaultdict
+    from django.db.models import DateTimeField, F, Sum, Value
+    from .study_models import StudyReport, StudyTimer
 
     metric = request.GET.get("metric", "hours").strip().lower()
     if metric not in {"hours", "tests", "avg_tests"}:
         metric = "hours"
 
     students = User.objects.filter(role="student", is_active=True)
-    report_stats = StudyReport.objects.values("student_id").annotate(
-        total_mins=Sum("minutes"),
-        total_tests=Sum("test_count"),
-        active_days=Count("study_date", distinct=True)
+    # Use the report (including any corrections) once it exists. A single
+    # UNION ALL snapshot avoids double counting during midnight delivery.
+    reports = StudyReport.objects.exclude(timer__is_deleted=True).order_by().values(
+        "student_id", "study_date"
+    ).annotate(
+        seconds=Sum("minutes") * 60, tests=Sum("test_count"),
+        started=Value(None, output_field=DateTimeField()),
     )
-    stats_by_student = {
-        s["student_id"]: {
-            "total_minutes": s["total_mins"] or 0,
-            "total_hours": round((s["total_mins"] or 0) / 60.0, 1),
-            "total_tests": s["total_tests"] or 0,
-            "active_days": s["active_days"] or 1,
-            "avg_tests": round((s["total_tests"] or 0) / max(s["active_days"] or 1, 1), 1),
-        }
-        for s in report_stats
-    }
+    timers = StudyTimer.objects.filter(is_deleted=False, study_report__isnull=True)
+    timers = timers.order_by().values("student_id", "study_date").annotate(
+        seconds=Sum("elapsed_seconds"), tests=Sum("test_count"), started=F("running_since"),
+    )
+    totals = defaultdict(lambda: {"seconds": 0, "tests": 0, "days": set()})
+
+    now = timezone.now()
+    for row in reports.union(timers, all=True).order_by():
+        seconds = row["seconds"]
+        if row["started"]:
+            midnight = datetime.combine(row["study_date"] + timedelta(days=1), time.min, ZoneInfo("Asia/Tehran"))
+            seconds += max(0, int((min(now, midnight) - row["started"]).total_seconds()))
+        if seconds or row["tests"]:
+            activity = totals[row["student_id"]]
+            activity["seconds"] += seconds
+            activity["tests"] += row["tests"]
+            activity["days"].add(row["study_date"])
 
     grade_labels = dict(User.GRADE_CHOICES)
     major_labels = dict(User.MAJOR_CHOICES)
 
     ranked_items = []
     for student in students:
-        st = stats_by_student.get(student.id, {
-            "total_minutes": 0,
-            "total_hours": 0.0,
-            "total_tests": 0,
-            "active_days": 1,
-            "avg_tests": 0.0,
-        })
+        activity = totals[student.id]
+        st = {
+            "total_hours": round(activity["seconds"] / 3600, 2),
+            "total_tests": activity["tests"],
+            "avg_tests": round(activity["tests"] / max(1, len(activity["days"])), 1),
+        }
         if metric == "hours":
             score = st["total_hours"]
         elif metric == "tests":
@@ -1398,7 +1417,12 @@ def ranking_list(request):
             "is_me": is_me,
         })
 
-    ranked_items.sort(key=lambda x: (x["score"], x["total_hours"], x["total_tests"]), reverse=True)
+    def ranking_key(item):
+        seconds = totals[item["student_id"]]["seconds"]
+        primary = seconds if metric == "hours" else item["score"]
+        return (-primary, -seconds, -item["total_tests"], item["student_id"])
+
+    ranked_items.sort(key=ranking_key)
 
     my_rank_info = None
     for index, item in enumerate(ranked_items, start=1):
@@ -1425,10 +1449,10 @@ def ranking_list(request):
     gap_to_next = None
     if my_rank_info and my_rank_info["rank"] > 1 and len(ranked_items) >= my_rank_info["rank"]:
         prev_student = ranked_items[my_rank_info["rank"] - 2]
-        diff = round(prev_student["score"] - my_rank_info["score"], 1)
+        diff = round(prev_student["score"] - my_rank_info["score"], 2)
         gap_to_next = {
             "target_rank": my_rank_info["rank"] - 1,
-            "points_needed": max(0.1, diff) if metric == "hours" else max(1, int(diff)),
+            "points_needed": max(1, int(diff)) if metric == "tests" else diff,
             "metric": metric,
         }
 

@@ -6,11 +6,9 @@
   <meta name="description" content="رتبه‌بندی دانش‌آموزان Payeh">
   <title>رتبه‌بندی دانش‌آموزان</title>
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/fonts.css">
   <link rel="stylesheet" href="css/ranking.css">
-  <script src="js/ranking.js" defer></script>
+  <script src="js/ranking.js?v=20261219_1" defer></script>
 </head>
 <body>
 
@@ -64,7 +62,7 @@
     <div>
       <label>امتیاز من</label>
       <strong id="myScore">—</strong>
-      <small>مجموع امتیاز کسب‌شده</small>
+      <small>بر اساس معیار انتخاب‌شده</small>
     </div>
   </article>
 
@@ -109,7 +107,7 @@
       <div class="panel-top">
         <div>
           <h2>جدول رتبه‌بندی</h2>
-          <p>رتبه‌ها و امتیازهای دانش‌آموزان را مقایسه کن.</p>
+          <p id="rankingStatus" role="status"></p>
         </div>
 
         <div class="controls">
@@ -119,11 +117,11 @@
           </label>
 
           <label class="sort">
-            مرتب‌سازی بر اساس
+            معیار رتبه‌بندی
             <select id="sortSelect">
-              <option value="rank">رتبه</option>
-              <option value="score">بیشترین امتیاز</option>
-              <option value="change">بیشترین پیشرفت</option>
+              <option value="hours">ساعت مطالعه</option>
+              <option value="tests">تعداد تست</option>
+              <option value="avg_tests">میانگین تست روزانه</option>
             </select>
           </label>
         </div>
@@ -140,7 +138,7 @@
               <th>رتبه</th>
               <th>نام دانش‌آموز</th>
               <th>امتیاز</th>
-              <th>تغییر رتبه</th>
+              <th>ساعت مطالعه</th>
               <th>وضعیت</th>
             </tr>
           </thead>

@@ -3,6 +3,9 @@
 
   let students = [];
   let currentUser = null;
+  let totalStudents = 0;
+  let requestNumber = 0;
+  let unit = "ساعت";
   let lastUpdatedAt = null;
 
   const $ = (selector) => document.querySelector(selector);
@@ -21,9 +24,8 @@
 
   const state = {
     query: "",
-    sort: "rank",
     page: 1,
-    pageSize: 8,
+    pageSize: Number($("#pageSize").value),
   };
 
   function getRankedStudents() {
@@ -35,48 +37,19 @@
   function getVisibleStudents() {
     const query = state.query.toLocaleLowerCase("fa");
 
-    let list = getRankedStudents().filter((student) =>
+    return getRankedStudents().filter((student) =>
       student.name.toLocaleLowerCase("fa").includes(query)
     );
 
-    switch (state.sort) {
-      case "score":
-        list.sort((a, b) => b.score - a.score);
-        break;
-      case "name":
-        list.sort((a, b) => a.name.localeCompare(b.name, "fa"));
-        break;
-      case "change":
-        list.sort((a, b) => b.change - a.change);
-        break;
-      case "rank":
-      default:
-        list.sort((a, b) => a.rank - b.rank);
-    }
-
-    return list;
-  }
-
-  function renderHeader() {
-    const nameEl = $("#headerUserName");
-    const avatarEl = $("#headerAvatar");
-
-    if (currentUser) {
-      nameEl.textContent = currentUser.name;
-      avatarEl.textContent = currentUser.avatar || "—";
-    } else {
-      nameEl.textContent = "—";
-      avatarEl.textContent = "—";
-    }
   }
 
   function renderOverview() {
     const ranked = getRankedStudents();
-    const current = ranked.find((student) => student.isCurrent);
+    const current = currentUser?.rank ? currentUser : ranked.find((student) => student.isCurrent);
 
     $("#myRank").textContent = current ? toFa(current.rank) : "—";
-    $("#myScore").textContent = current ? toFa(current.score) : "—";
-    $("#studentTotal").textContent = students.length ? toFa(students.length) : "—";
+    $("#myScore").textContent = current ? `${toFa(current.score)} ${unit}` : "—";
+    $("#studentTotal").textContent = toFa(totalStudents);
     $("#lastUpdated").textContent = lastUpdatedAt ? faDate.format(lastUpdatedAt) : "—";
 
     renderPodium(ranked.slice(0, 3));
@@ -109,28 +82,11 @@
 
       const score = document.createElement("span");
       score.className = "podium-score";
-      score.textContent = `${toFa(student.score)} امتیاز`;
+      score.textContent = `${toFa(student.score)} ${unit}`;
 
       item.append(top, name, score);
       container.append(item);
     });
-  }
-
-  function createChangeElement(change) {
-    const element = document.createElement("span");
-
-    if (change > 0) {
-      element.className = "change up";
-      element.textContent = `▲ ${toFa(change)}`;
-    } else if (change < 0) {
-      element.className = "change down";
-      element.textContent = `▼ ${toFa(Math.abs(change))}`;
-    } else {
-      element.className = "change same";
-      element.textContent = "—";
-    }
-
-    return element;
   }
 
   function createRankCell(student) {
@@ -145,7 +101,7 @@
     else if (student.rank === 3) chip.classList.add("bronze");
 
     chip.textContent = toFa(student.rank);
-    cell.append(chip, document.createTextNode(toFa(student.rank)));
+    cell.append(chip);
 
     return cell;
   }
@@ -215,16 +171,16 @@
 
       const scoreCell = document.createElement("td");
       scoreCell.className = "score-cell";
-      scoreCell.textContent = toFa(student.score);
+      scoreCell.textContent = `${toFa(student.score)} ${unit}`;
 
-      const changeCell = document.createElement("td");
-      changeCell.append(createChangeElement(student.change));
+      const hoursCell = document.createElement("td");
+      hoursCell.textContent = toFa(student.total_hours ?? 0);
 
       row.append(
         createRankCell(student),
         createNameCell(student),
         scoreCell,
-        changeCell,
+        hoursCell,
         createStatusCell(student)
       );
 
@@ -276,14 +232,14 @@
     $("#nextPage").disabled = state.page >= pageCount;
   }
 
-  function setData({ students: newStudents = [], currentUser: newUser = null, lastUpdatedAt: newDate = null }) {
+  function setData({ students: newStudents = [], currentUser: newUser = null, total = newStudents.length, lastUpdatedAt: newDate = null }) {
     students = Array.isArray(newStudents) ? newStudents : [];
+    totalStudents = total;
     currentUser = newUser;
     lastUpdatedAt = newDate;
 
     state.page = 1;
 
-    renderHeader();
     renderOverview();
     renderTable();
   }
@@ -300,11 +256,37 @@
     renderTable();
   });
 
-  $("#sortSelect").addEventListener("change", (event) => {
-    state.sort = event.target.value;
-    state.page = 1;
-    renderTable();
-  });
+  async function loadRanking() {
+    const id = ++requestNumber;
+    const metric = $("#sortSelect").value;
+    const status = $("#rankingStatus");
+    status.textContent = "در حال دریافت رتبه‌بندی…";
+    try {
+      const response = await fetch(`/api/consultations/ranking/?metric=${metric}&_t=${Date.now()}`, {
+        credentials: "same-origin", cache: "no-store",
+      });
+      if (id !== requestNumber) return;
+      if (response.status === 401) {
+        location.assign("login.html");
+        return;
+      }
+      if (!response.ok) throw new Error();
+      const data = await response.json();
+      if (id !== requestNumber) return;
+      unit = { hours: "ساعت", tests: "تست", avg_tests: "تست/روز" }[metric];
+      setData({
+        students: data.leaderboard.map(row => ({ ...row, isCurrent: row.is_me, avatar: row.name[0] })),
+        total: data.total_students, currentUser: data.my_stats, lastUpdatedAt: new Date(),
+      });
+      status.textContent = data.total_students > students.length ? "نمایش ۵۰ نفر برتر" : "";
+    } catch {
+      if (id !== requestNumber) return;
+      reset();
+      status.textContent = "دریافت رتبه‌بندی ممکن نشد. دوباره تلاش کنید.";
+    }
+  }
+
+  $("#sortSelect").addEventListener("change", loadRanking);
 
   $("#pageSize").addEventListener("change", (event) => {
     state.pageSize = Number(event.target.value) || 8;
@@ -331,7 +313,5 @@
     }
   });
 
-  renderHeader();
-  renderOverview();
-  renderTable();
+  loadRanking();
 })();

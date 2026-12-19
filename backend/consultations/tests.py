@@ -38,6 +38,45 @@ class StudyTimerAndReportsTests(TestCase):
             }
         )
 
+    def test_timer_and_report_ranking(self):
+        self.client.force_login(self.student_user)
+        today = _tehran_today()
+        timer = StudyTimer.objects.create(student=self.student_user, study_date=today)
+        action = "/api/consultations/study-timers/action/"
+        payload = {"timer_id": timer.pk, "action": "edit", "minutes": 90, "test_count": 12}
+        self.assertEqual(self.client.post(action, payload, content_type="application/json").json()["test_count"], 12)
+        self.assertEqual(self.client.get("/api/consultations/study-timers/today/").json()["results"][0]["test_count"], 12)
+        for bad in (-1, 5001, 1.2, True):
+            response = self.client.post(action, dict(payload, test_count=bad), content_type="application/json")
+            self.assertEqual(response.status_code, 400)
+        other = User.objects.create_user(phone="09123456000", role="student")
+        StudyTimer.objects.create(student=other, study_date=today, elapsed_seconds=3600, test_count=50)
+        StudyTimer.objects.create(student=self.student_user, study_date=today, is_deleted=True, test_count=99)
+        StudyTimer.objects.create(student=self.student_user, study_date=today, test_count=2)
+        StudyTimer.objects.create(student=self.student_user, study_date=today - timedelta(days=1))
+        url = "/api/consultations/ranking/?metric="
+        self.assertEqual(self.client.get(url + "hours").json()["my_stats"]["rank"], 1)
+        stats = self.client.get(url + "tests").json()["my_stats"]
+        self.assertEqual((stats["rank"], stats["score"], stats["total_hours"]), (2, 14, 1.5))
+        StudyReport.objects.create(timer=timer, student=self.student_user, study_date=today,
+                                   consultant=self.consultant_user, minutes=60, test_count=20)
+        StudyReport.objects.create(student=self.student_user, study_date=today - timedelta(days=1),
+                                   consultant=self.consultant_user, minutes=60, test_count=10)
+        stats = self.client.get(url + "avg_tests").json()["my_stats"]
+        self.assertEqual((stats["total_hours"], stats["total_tests"], stats["score"]), (2, 32, 16))
+
+    def test_consultant_replies_with_browser_csrf_cookie(self):
+        client = Client(enforce_csrf_checks=True)
+        url = f"/api/consultations/requests/{self.req.pk}/messages/"
+        for user, status in [(self.student_user, 201), (self.consultant_user, 201), (self.other_consultant_user, 403)]:
+            client.force_login(user)
+            client.get("/api/auth/csrf/")
+            token = client.cookies["csrftoken"].value
+            response = client.post(url, {"body": "سلام"}, HTTP_X_CSRFTOKEN=token)
+            self.assertEqual(response.status_code, status)
+        client.force_login(self.student_user)
+        self.assertEqual(client.get(url).json()["results"][-1]["sender_id"], self.consultant_user.pk)
+
     def test_multi_box_and_30_limit(self):
         self.client.force_login(self.student_user)
         # Create boxes up to 30

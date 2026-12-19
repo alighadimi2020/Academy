@@ -27,7 +27,7 @@ def deliver_pending_daily_reports():
                 stop_at = min(now, midnight)
                 timer.elapsed_seconds += max(0, int((stop_at - timer.running_since).total_seconds()))
                 timer.running_since = None
-            if timer.elapsed_seconds:
+            if not timer.is_deleted and (timer.elapsed_seconds or timer.test_count):
                 consultant = None
                 if timer.plan and timer.plan.consultant:
                     consultant = timer.plan.consultant

@@ -599,8 +599,10 @@ const initStudentApp = async () => {
        RANKING & LEAGUE MODULE (NO EMOJIS - Vector Cartoon Icons)
        ========================================================================== */
     let currentRankingMetric = "hours";
+    let rankingRequest = 0;
 
     const loadRankingView = async (metric = currentRankingMetric) => {
+        const request = ++rankingRequest;
         currentRankingMetric = metric;
         document.querySelectorAll(".payeh-ranking-tab[data-metric]").forEach(tab => {
             tab.classList.toggle("active", tab.dataset.metric === metric);
@@ -611,10 +613,11 @@ const initStudentApp = async () => {
         if (thLabel) thLabel.textContent = labelMap[metric] || "امتیاز معیار";
 
         try {
-            const res = await fetch(`/api/consultations/ranking/?metric=${metric}&_t=${Date.now()}`, { credentials: "same-origin" });
+            const res = await fetch(`/api/consultations/ranking/?metric=${metric}&_t=${Date.now()}`, { credentials: "same-origin", cache: "no-store" });
             if (!res.ok) throw new Error("دریافت رتبه‌بندی ممکن نشد.");
             const data = await res.json();
 
+            if (request !== rankingRequest) return;
             renderPodium(data.top_three || [], metric);
             renderMyRankCard(data.my_stats, data.gap_to_next, metric, data.total_students);
             renderLeaderboardTable(data.leaderboard || [], metric);
@@ -622,7 +625,11 @@ const initStudentApp = async () => {
             const countBadge = document.getElementById("rankingCountBadge");
             if (countBadge) countBadge.textContent = `${faDigit(data.total_students)} شرکت‌کننده`;
         } catch (err) {
-            console.error("Error loading ranking view:", err);
+            if (request !== rankingRequest) return;
+            renderPodium([], metric);
+            renderMyRankCard(null, null, metric, 0);
+            renderLeaderboardTable([], metric);
+            document.getElementById("rankingCountBadge").textContent = "دریافت رتبه‌بندی ممکن نشد. دوباره تلاش کنید.";
         }
     };
 
@@ -677,13 +684,14 @@ const initStudentApp = async () => {
                         ${avatarHtml}
                     </div>
                 </div>
-                <div class="payeh-podium-name">${item.name}</div>
+                <div class="payeh-podium-name"></div>
                 <div class="payeh-podium-score">${faDigit(item.score)} ${unit}</div>
                 <div class="payeh-podium-pedestal">
                     <span class="payeh-podium-pedestal-num">${faDigit(item.rank)}</span>
                     <span class="payeh-podium-pedestal-label">${item.rank === 1 ? 'قهرمان' : (item.rank === 2 ? 'رتبه دوم' : 'رتبه سوم')}</span>
                 </div>
             `;
+            spotEl.querySelector(".payeh-podium-name").textContent = item.name;
             container.append(spotEl);
         });
     };
@@ -702,7 +710,7 @@ const initStudentApp = async () => {
         const avatarSvg = getCartoonAvatarSvg(myStats.avatar_index || myStats.student_id, 46);
 
         let gapHtml = "";
-        if (gapToNext) {
+        if (gapToNext?.points_needed > 0) {
             gapHtml = `<div class="payeh-my-gap-badge">
                 تنها ${faDigit(gapToNext.points_needed)} ${unit} تا رتبه ${faDigit(gapToNext.target_rank)} فاصله داری! 🎯
             </div>`;
@@ -764,7 +772,7 @@ const initStudentApp = async () => {
                 <td>
                     <div class="payeh-student-cell">
                         <div class="payeh-student-mini-avatar">${miniAvatar}</div>
-                        <span>${item.name}</span>
+                        <span class="ranking-name"></span>
                         ${item.is_me ? '<span class="payeh-tag" style="background:#bbf7d0; color:#15803d;">شما</span>' : ''}
                     </div>
                 </td>
@@ -774,6 +782,7 @@ const initStudentApp = async () => {
                 <td>${faDigit(item.total_tests)} تست</td>
                 <td>${faDigit(item.avg_tests)} تست/روز</td>
             `;
+            tr.querySelector(".ranking-name").textContent = item.name;
             tbody.append(tr);
         });
     };
@@ -3157,11 +3166,25 @@ const initStudentApp = async () => {
                     actionGroup.append(startBtn, pauseBtn, finishBtn);
                     card.append(actionGroup);
 
-                    // Notes
+                    const testsLabel = document.createElement("label");
+                    testsLabel.textContent = "تعداد تست انجام‌شده ";
+                    const testsInput = document.createElement("input");
+                    testsInput.type = "number";
+                    testsInput.className = "study-manual-num";
+                    testsInput.min = "0";
+                    testsInput.max = "5000";
+                    testsInput.value = timer.test_count ?? 0;
+                    testsInput.disabled = Boolean(timer.delivered);
+                    testsInput.addEventListener("input", () => {
+                        timer.test_count = testsInput.value;
+                    });
+                    testsLabel.append(testsInput);
+                    card.append(testsLabel);
+
                     const notesArea = document.createElement("textarea");
                     notesArea.className = "study-box-notes";
                     notesArea.maxLength = 1000;
-                    notesArea.placeholder = "توضیحات و گزارش کار (مباحث، تعداد تست‌ها یا صفحات مطالعه‌شده)...";
+                    notesArea.placeholder = "توضیحات و گزارش کار (مباحث یا صفحات مطالعه‌شده)...";
                     notesArea.value = timer.notes || "";
                     notesArea.disabled = Boolean(timer.delivered);
                     notesArea.addEventListener("input", () => {
@@ -3175,7 +3198,7 @@ const initStudentApp = async () => {
                     const noteSaveBtn = document.createElement("button");
                     noteSaveBtn.type = "button";
                     noteSaveBtn.className = "study-notes-save-btn";
-                    noteSaveBtn.textContent = "💾 ذخیره توضیحات گزارش";
+                    noteSaveBtn.textContent = "ذخیره تعداد تست و توضیحات";
                     noteSaveBtn.disabled = Boolean(timer.delivered);
                     noteSaveBtn.addEventListener("click", () => {
                         performAction(timer.id, "edit", null, notesArea.value);
@@ -3316,6 +3339,14 @@ const initStudentApp = async () => {
                 }
                 try {
                     const payload = { timer_id: timerId, action: actionName, notes: notesVal, ...extra };
+                    if (actionName !== "delete") {
+                        const timer = timersList.find(t => t.id === timerId);
+                        const count = Number(timer.test_count ?? 0);
+                        if (!Number.isInteger(count) || count < 0 || count > 5000) {
+                            throw new Error("تعداد تست باید عدد صحیح بین صفر و ۵۰۰۰ باشد.");
+                        }
+                        payload.test_count = count;
+                    }
                     if (minutes !== null) payload.minutes = minutes;
                     const res = await secureFetch("/api/consultations/study-timers/action/", {
                         method: "POST",

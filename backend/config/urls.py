@@ -14,6 +14,7 @@ FRONTEND_PAGES = {
     "login.html",
     "signup.html",
     "student.html",
+    "ranking.html",
     "consultant.html",
     "manager.html",
     "magazine.html",

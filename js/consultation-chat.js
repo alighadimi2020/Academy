@@ -124,7 +124,7 @@ document.addEventListener("DOMContentLoaded", async () => {
 
     const loadMessages = async (forceScroll = false) => {
         try {
-            const response = await fetch(messagesPath, { credentials: "same-origin" });
+            const response = await fetch(`${messagesPath}?_t=${Date.now()}`, { credentials: "same-origin", cache: "no-store" });
             const data = await response.json();
             if (!response.ok) throw new Error(data.detail || "دریافت پیام‌ها ممکن نشد.");
 
@@ -136,7 +136,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 newIds.every((id, idx) => id === renderedMessageIds[idx]);
 
             // No changes at all - keep DOM and scroll completely stable
-            if (isSame) {
+            if (isSame && !isInitialLoad) {
                 return true;
             }
 
@@ -240,7 +240,7 @@ document.addEventListener("DOMContentLoaded", async () => {
                 setBackLink("manager.html#conversations", "بازگشت به اتاق‌های مشاوران");
             } else throw new Error("به این اتاق دسترسی ندارید.");
         } else {
-            const requestsResponse = await fetch("/api/consultations/requests/", { credentials: "same-origin" });
+            const requestsResponse = await fetch(`/api/consultations/requests/?_t=${Date.now()}`, { credentials: "same-origin", cache: "no-store" });
             const requests = await requestsResponse.json();
             if (!requestsResponse.ok) throw new Error(requests.detail || "گفت‌وگو پیدا نشد.");
             const item = requests.results.find((entry) => entry.id === Number(requestId));
@@ -267,16 +267,30 @@ document.addEventListener("DOMContentLoaded", async () => {
         attachButton.disabled = true;
         setError("");
         try {
-            const csrf = await fetch("/api/auth/csrf/", { credentials: "same-origin" }).then((response) => response.json());
             const payload = new FormData();
             if (text) payload.append("body", text);
             if (selectedImage) payload.append("image", selectedImage, selectedImage.name);
-            const response = await fetch(messagesPath, {
-                method: "POST", credentials: "same-origin",
-                headers: { "X-CSRFToken": csrf.csrfToken },
-                body: payload,
-            });
-            const result = await response.json();
+            const send = async (token) => {
+                const response = await fetch(messagesPath, {
+                    method: "POST", credentials: "same-origin",
+                    headers: { "X-CSRFToken": token },
+                    body: payload,
+                });
+                return { response, result: await response.json() };
+            };
+            const freshToken = async () => {
+                const response = await fetch(`/api/auth/csrf/?_t=${Date.now()}`, {
+                    credentials: "same-origin", cache: "no-store",
+                });
+                const data = await response.json();
+                if (!response.ok || !data.csrfToken) throw new Error("دریافت توکن نشست انجام نشد.");
+                return data.csrfToken;
+            };
+            const cookie = document.cookie.match(/(?:^|;\s*)csrftoken=([^;]+)/);
+            let { response, result } = await send(cookie?.[1] || await freshToken());
+            if (response.status === 403 && result.detail?.includes("CSRF")) {
+                ({ response, result } = await send(await freshToken()));
+            }
             if (!response.ok) throw new Error(result.detail || "ارسال پیام انجام نشد.");
             bodyField.value = "";
             bodyField.style.height = "auto";
