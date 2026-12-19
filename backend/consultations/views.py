@@ -18,6 +18,7 @@ from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_GET, require_POST
 
 from accounts.models import User
+from .reporting import assigned_consultant_id, publish_report
 from .models import (
     PLAN_CHOICES,
     ConsultantPlanPrice,
@@ -606,9 +607,8 @@ def study_sessions(request):
         if request.GET.get("student"): rows = rows.filter(student_id=request.GET["student"])
     else: return error("دسترسی مشاهده برنامه را ندارید.", 403)
 
-    now = timezone.now()
-    days_since_saturday = (now.weekday() - 5) % 7
-    this_saturday = (now - timedelta(days=days_since_saturday)).date()
+    today = _tehran_today()
+    this_saturday = today - timedelta(days=(today.weekday() + 2) % 7)
 
     week_start = request.GET.get("week_start")
     if week_start:
@@ -765,7 +765,7 @@ def study_sessions_create(request):
     if request.user.role != "consultant": return error("فقط مشاور می‌تواند برنامه ثبت کند.", 403)
     try:
         data=json.loads(request.body or b"{}"); student_id=int(data.get("student_id")); weekday=int(data.get("weekday")); minutes=int(data.get("planned_minutes",60)); subject=str(data.get("subject","")).strip(); mode=data.get("mode","study"); tests=int(data.get("test_count",0) or 0)
-        if not 0 <= weekday <= 6 or not 1 <= minutes <= 1440 or not subject or len(subject)>150 or mode not in {"test","written","study"} or not 0 <= tests <= 500: raise ValueError
+        if not 0 <= weekday <= 6 or not 1 <= minutes <= 1440 or not subject or len(subject)>150 or mode not in {"test","written","study"} or not 0 <= tests <= 5000: raise ValueError
         student=get_user_model().objects.get(pk=student_id,role="student",is_active=True)
         if not ConsultationRequest.objects.filter(student=student,assigned_consultant__user=request.user,status="approved").exists(): return error("این دانش‌آموز به شما تخصیص داده نشده است.",403)
         week_start_date = None
@@ -782,7 +782,7 @@ def study_sessions_create(request):
             planned_minutes=minutes,
             subject=subject,
             mode=mode,
-            test_count=tests if mode=="test" else 0,
+            test_count=tests,
             instructions=str(data.get("instructions",""))[:500],
             color=data.get("color") if data.get("color") in {"mint","blue","peach","lavender","rose","yellow"} else "mint",
             week_start_date=week_start_date
@@ -874,7 +874,7 @@ def study_timers_today(request):
     ).filter(
         Q(week_start_date=this_saturday) | Q(week_start_date__isnull=True)
     )
-    all_today_timers = list(StudyTimer.objects.filter(student=request.user, study_date=today))
+    all_today_timers = list(StudyTimer.objects.filter(student=request.user, study_date=today).select_related("plan", "study_report"))
     existing_plan_ids = {t.plan_id for t in all_today_timers if t.plan_id}
     existing_timers = [t for t in all_today_timers if not t.is_deleted]
     existing_timers.sort(key=lambda t: (t.created_at, t.id))
@@ -888,7 +888,7 @@ def study_timers_today(request):
                     student=request.user,
                     plan=session,
                     subject=session.subject,
-                    topic=session.instructions or "",
+                    topic="",
                     study_date=today,
                 )
                 existing_timers.append(timer)
@@ -898,7 +898,7 @@ def study_timers_today(request):
     results = []
     for x in existing_timers:
         subj = x.subject or (x.plan.subject if x.plan else "مطالعه")
-        topic = x.topic or (x.plan.instructions if x.plan else "")
+        topic = x.topic if not x.plan or x.topic != x.plan.instructions else ""
         results.append({
             "id": x.id,
             "plan_id": x.plan_id,
@@ -914,6 +914,10 @@ def study_timers_today(request):
             "edits_remaining": max(0, 5 - x.manual_edits),
             "is_planned": bool(x.plan_id and x.plan and x.plan.weekday == weekday),
             "planned_minutes": x.plan.planned_minutes if x.plan else None,
+            "planned_tests": x.plan.test_count if x.plan else 0,
+            "instructions": x.plan.instructions if x.plan else "",
+            "color": x.plan.color if x.plan else None,
+            "submitted": hasattr(x, "study_report"),
         })
     return JsonResponse({
         "results": results,
@@ -925,7 +929,7 @@ def study_timers_today(request):
 @require_POST
 @csrf_protect
 def study_timer_create_box(request):
-    from .study_models import StudySession, StudyTimer
+    from .study_models import StudyTimer
     if not authenticated_role(request, {"student"}):
         return error("فقط دانش‌آموز می‌تواند باکس مطالعه اضافه کند.", 403)
     try:
@@ -934,6 +938,13 @@ def study_timer_create_box(request):
             raise ValueError
         subject = str(data.get("subject", "")).strip()[:150]
         topic = str(data.get("topic", "")).strip()[:255]
+        minutes = data.get("minutes", 0)
+        if type(minutes) is not int or not 0 <= minutes <= 1440:
+            return error("زمان باید بین صفر و ۱۴۴۰ دقیقه باشد.", 400)
+        tests = data.get("test_count", 0)
+        notes = str(data.get("notes", "")).strip()
+        if type(tests) is not int or not 0 <= tests <= 5000 or len(notes) > 1000:
+            return error("تعداد تست یا توضیحات معتبر نیست.", 400)
         if not subject:
             raise ValueError("نام درس الزامی است.")
     except (ValueError, TypeError, json.JSONDecodeError):
@@ -944,31 +955,84 @@ def study_timer_create_box(request):
     if count >= 30:
         return error("سقف مجاز ۳۰ باکس مطالعه برای امروز تکمیل شده است.", 429)
 
-    matching_plan = StudySession.objects.filter(student=request.user, subject=subject).first()
     timer = StudyTimer.objects.create(
         student=request.user,
-        plan=matching_plan,
+        elapsed_seconds=minutes * 60,
+        manual_edits=int(minutes > 0),
+        test_count=tests,
+        notes=notes,
         subject=subject,
         topic=topic,
         study_date=today,
     )
-    weekday = (today.weekday() + 2) % 7
     return JsonResponse({
         "id": timer.id,
         "plan_id": timer.plan_id,
         "subject": timer.subject,
         "topic": timer.topic,
-        "elapsed_seconds": 0,
+        "elapsed_seconds": timer.elapsed_seconds,
         "running": False,
         "finished": False,
         "delivered": False,
-        "test_count": 0,
-        "notes": "",
-        "manual_edits": 0,
-        "edits_remaining": 5,
-        "is_planned": bool(timer.plan_id and timer.plan and timer.plan.weekday == weekday),
-        "planned_minutes": timer.plan.planned_minutes if timer.plan else None,
+        "test_count": tests,
+        "notes": notes,
+        "manual_edits": timer.manual_edits,
+        "edits_remaining": 5 - timer.manual_edits,
+        "is_planned": False,
+        "planned_minutes": None,
     }, status=201)
+
+@require_POST
+@csrf_protect
+@transaction.atomic
+def submit_study_reports(request):
+    from .study_models import StudyTimer
+
+    if not authenticated_role(request, {"student"}):
+        return error("فقط دانش‌آموز می‌تواند گزارش بفرستد.", 403)
+    try:
+        entries = json.loads(request.body).get("entries")
+        if not isinstance(entries, list) or not 1 <= len(entries) <= 30:
+            raise ValueError
+        updates = {}
+        for entry in entries:
+            pk, tests, notes = entry["id"], entry["test_count"], entry["notes"]
+            if type(pk) is not int or pk in updates or type(tests) is not int or not 0 <= tests <= 5000:
+                raise ValueError
+            if not isinstance(notes, str) or len(notes) > 1000:
+                raise ValueError
+            updates[pk] = (tests, notes.strip())
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return error("تعداد تست و توضیحات هر درس را بررسی کنید.", 400)
+
+    consultant_id = assigned_consultant_id(request.user.id)
+    if not consultant_id:
+        return error("هنوز مشاور فعالی برای شما تعیین نشده است.", 409)
+    timers = list(StudyTimer.objects.select_for_update().filter(
+        student=request.user, study_date=_tehran_today(), pk__in=updates,
+        is_deleted=False, delivered_at__isnull=True,
+    ).order_by("pk"))
+    if len(timers) != len(updates):
+        return error("یکی از باکس‌ها در دسترس نیست. صفحه را تازه کنید.", 409)
+    now = timezone.now()
+    results = []
+    for timer in timers:
+        timer.test_count, timer.notes = updates[timer.pk]
+        if timer.running_since:
+            timer.elapsed_seconds += max(0, int((now - timer.running_since).total_seconds()))
+            timer.running_since = None
+        if not (timer.elapsed_seconds or timer.test_count or timer.notes):
+            continue
+        timer.finished_at = now
+        timer.save()
+        publish_report(timer, consultant_id)
+        results.append({"id": timer.pk, "elapsed_seconds": timer.elapsed_seconds,
+                        "running": False, "finished": True, "submitted": True,
+                        "notes": timer.notes, "test_count": timer.test_count})
+    if not results:
+        return error("زمان، تعداد تست یا توضیحات تمرین را ثبت کنید.", 400)
+    return JsonResponse({"results": results})
+
 
 @require_POST
 @csrf_protect
@@ -1010,7 +1074,11 @@ def study_timer_action(request):
         else:
             return error("شناسه باکس الزامی است.", 400)
 
+        if timer.is_deleted:
+            return error("این باکس حذف شده است.", 404)
         if action == "delete":
+            if hasattr(timer, "study_report"):
+                return error("باکس گزارش ارسال‌شده قابل حذف نیست.", 409)
             timer.is_deleted = True
             timer.running_since = None
             timer.save(update_fields=("is_deleted", "running_since", "updated_at"))
@@ -1028,7 +1096,7 @@ def study_timer_action(request):
 
         now = timezone.now()
         if action == "edit":
-            if timer.running_since:
+            if timer.running_since and data.get("minutes") is not None:
                 timer.elapsed_seconds += max(0, int((now - timer.running_since).total_seconds()))
                 timer.running_since = None
 
@@ -1058,11 +1126,13 @@ def study_timer_action(request):
                     timer.manual_edits += 1
 
             timer.save(update_fields=("elapsed_seconds", "running_since", "notes", "test_count", "subject", "topic", "manual_edits", "updated_at"))
+            if hasattr(timer, "study_report"):
+                publish_report(timer, timer.study_report.consultant_id)
             return JsonResponse({
                 "id": timer.id,
                 "subject": timer.subject,
                 "topic": timer.topic,
-                "elapsed_seconds": timer.elapsed_seconds,
+                "elapsed_seconds": _timer_seconds(timer),
                 "running": bool(timer.running_since),
                 "finished": bool(timer.finished_at),
                 "delivered": bool(timer.delivered_at),
@@ -1089,6 +1159,8 @@ def study_timer_action(request):
                 other.elapsed_seconds += max(0, int((now - other.running_since).total_seconds()))
                 other.running_since = None
                 other.save(update_fields=("elapsed_seconds", "running_since", "updated_at"))
+                if hasattr(other, "study_report"):
+                    publish_report(other, other.study_report.consultant_id)
             if not timer.running_since:
                 timer.running_since = now
         elif action in {"pause", "finish"}:
@@ -1098,6 +1170,12 @@ def study_timer_action(request):
             if action == "finish":
                 timer.finished_at = now
         timer.save()
+        if hasattr(timer, "study_report"):
+            publish_report(timer, timer.study_report.consultant_id)
+        elif action == "finish" and (timer.elapsed_seconds or timer.test_count or timer.notes):
+            consultant_id = assigned_consultant_id(timer.student_id)
+            if consultant_id:
+                publish_report(timer, consultant_id)
 
     return JsonResponse({
         "id": timer.id,
@@ -1167,21 +1245,19 @@ def study_reports(request):
     grade_labels = dict(User.GRADE_CHOICES)
     major_labels = dict(User.MAJOR_CHOICES)
 
-    latest = []
-    seen = set()
-    for item in rows.order_by("-study_date", "-created_at", "-id")[:1000]:
-        key = (item.student_id, item.consultant_id, item.study_date, item.subject)
-        if key in seen:
-            continue
-        seen.add(key)
-        latest.append(item)
-        if len(latest) >= 200:
-            break
-
     results = []
-    for x in latest:
+    rows = rows.select_related("timer__plan").prefetch_related("feedbacks")
+    for x in rows.order_by("-study_date", "-created_at", "-id")[:200]:
+        plan = x.timer.plan if x.timer_id else None
         results.append({
             "id": x.id,
+            "timer_id": x.timer_id,
+            "instructions": plan.instructions if plan else "",
+            "planned_tests": plan.test_count if plan else 0,
+            "planned_minutes": plan.planned_minutes if plan else None,
+            "feedbacks": [{"source": f.source, "feedback_text": f.feedback_text, "created_at": f.created_at.isoformat(),
+                           "voice_url": f.voice_file.url if f.voice_file else None,
+                           "voice_duration": f.voice_duration} for f in x.feedbacks.all()],
             "student_id": x.student_id,
             "student_name": x.student.full_name or "دانش‌آموز",
             "student_phone": x.student.phone,
@@ -1207,7 +1283,6 @@ def study_reports(request):
 @transaction.atomic
 def study_report_edit(request, report_id):
     from .study_models import StudyReport
-    from django.db.models import Q
     if not authenticated_role(request, {"student"}):
         return error("فقط دانش‌آموز می‌تواند گزارش خودش را ویرایش کند.", 403)
     try:
@@ -1221,8 +1296,6 @@ def study_report_edit(request, report_id):
         return error("گزارش پیدا نشد.", 404)
     if report.study_date != _tehran_today():
         return error("تنها گزارش‌های مطالعهٔ روز جاری قابل ویرایش هستند.", 403)
-    if StudyReport.objects.filter(student=report.student, consultant=report.consultant, study_date=report.study_date, subject=report.subject).filter(Q(created_at__gt=report.created_at) | Q(created_at=report.created_at, id__gt=report.id)).exists():
-        return error("این نسخه قدیمی است؛ آخرین نسخهٔ گزارش را ویرایش کنید.", 409)
     if not 0 <= minutes <= 1440:
         return error("مدت باید بین صفر تا ۱۴۴۰ دقیقه باشد.", 400)
     if report.manual_edits >= 5:
@@ -1237,6 +1310,12 @@ def study_report_edit(request, report_id):
             update_fields.append("test_count")
         except (ValueError, TypeError):
             pass
+    if report.timer_id:
+        from .study_models import StudyTimer
+        StudyTimer.objects.filter(pk=report.timer_id).update(
+            elapsed_seconds=minutes * 60, running_since=None, test_count=report.test_count,
+            notes=report.notes, manual_edits=report.manual_edits,
+        )
     report.save(update_fields=update_fields)
     return JsonResponse({
         "id": report.id,
@@ -1265,6 +1344,9 @@ def study_report_delete(request, report_id):
     except StudyReport.DoesNotExist:
         return error("گزارش پیدا نشد.", 404)
 
+    if report.timer_id:
+        from .study_models import StudyTimer
+        StudyTimer.objects.filter(pk=report.timer_id).update(is_deleted=True, running_since=None)
     report.delete()
     return JsonResponse({"ok": True, "id": report_id, "message": "گزارش با موفقیت حذف شد."})
 
@@ -1349,7 +1431,7 @@ def ranking_list(request):
         return error("وارد حساب کاربری شوید.", 401)
 
     from collections import defaultdict
-    from django.db.models import DateTimeField, F, Sum, Value
+    from django.db.models import DateTimeField, F, Q, Sum, Value
     from .study_models import StudyReport, StudyTimer
 
     metric = request.GET.get("metric", "hours").strip().lower()
@@ -1359,13 +1441,13 @@ def ranking_list(request):
     students = User.objects.filter(role="student", is_active=True)
     # Use the report (including any corrections) once it exists. A single
     # UNION ALL snapshot avoids double counting during midnight delivery.
-    reports = StudyReport.objects.exclude(timer__is_deleted=True).order_by().values(
+    reports = StudyReport.objects.exclude(timer__is_deleted=True).filter(timer__running_since=None).order_by().values(
         "student_id", "study_date"
     ).annotate(
         seconds=Sum("minutes") * 60, tests=Sum("test_count"),
         started=Value(None, output_field=DateTimeField()),
     )
-    timers = StudyTimer.objects.filter(is_deleted=False, study_report__isnull=True)
+    timers = StudyTimer.objects.filter(Q(study_report__isnull=True) | Q(running_since__isnull=False), is_deleted=False)
     timers = timers.order_by().values("student_id", "study_date").annotate(
         seconds=Sum("elapsed_seconds"), tests=Sum("test_count"), started=F("running_since"),
     )

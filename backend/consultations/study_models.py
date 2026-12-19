@@ -72,6 +72,7 @@ class TelegramReportLog(models.Model):
 
 
 class StudyReportFeedback(models.Model):
+    report = models.ForeignKey(StudyReport, null=True, blank=True, on_delete=models.SET_NULL, related_name="feedbacks")
     student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="study_feedbacks")
     consultant = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="given_study_feedbacks")
     study_date = models.DateField()

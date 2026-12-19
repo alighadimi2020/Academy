@@ -11,7 +11,7 @@ TEHRAN = ZoneInfo("Asia/Tehran")
 
 
 def deliver_pending_daily_reports():
-    from consultations.models import ConsultationRequest
+    from consultations.reporting import assigned_consultant_id, publish_report
     now = timezone.now()
     today = timezone.localtime(now, TEHRAN).date()
     pending = StudyTimer.objects.filter(study_date__lt=today, delivered_at__isnull=True).select_related("plan", "student")
@@ -27,53 +27,12 @@ def deliver_pending_daily_reports():
                 stop_at = min(now, midnight)
                 timer.elapsed_seconds += max(0, int((stop_at - timer.running_since).total_seconds()))
                 timer.running_since = None
-            if not timer.is_deleted and (timer.elapsed_seconds or timer.test_count):
-                consultant = None
-                if timer.plan and timer.plan.consultant:
-                    consultant = timer.plan.consultant
-                else:
-                    req = ConsultationRequest.objects.filter(student=timer.student, status="approved").select_related("assigned_consultant__user").first()
-                    if req and req.assigned_consultant:
-                        consultant = req.assigned_consultant.user
-                if consultant:
-                    subject = timer.subject or (timer.plan.subject if timer.plan else "مطالعه")
-                    report_values = {
-                        "student": timer.student,
-                        "consultant": consultant,
-                        "study_date": timer.study_date,
-                        "subject": subject,
-                        "topic": timer.topic or (timer.plan.instructions if timer.plan else ""),
-                        "minutes": (timer.elapsed_seconds + 30) // 60,
-                        "test_count": timer.test_count,
-                        "notes": timer.notes,
-                        "manual_edits": timer.manual_edits,
-                    }
-                    report = StudyReport.objects.filter(timer=timer).first()
-                    if report is None:
-                        legacy = StudyReport.objects.filter(
-                            student=timer.student,
-                            consultant=consultant,
-                            study_date=timer.study_date,
-                            subject=subject,
-                            timer__isnull=True,
-                        ).order_by("-created_at", "-id")
-                        report = legacy.first()
-                    if report:
-                        for field, value in report_values.items():
-                            setattr(report, field, value)
-                        report.timer = timer
-                        report.save()
-                        StudyReport.objects.filter(
-                            student=timer.student,
-                            consultant=consultant,
-                            study_date=timer.study_date,
-                            subject=subject,
-                            timer__isnull=True,
-                        ).delete()
-                    else:
-                        StudyReport.objects.create(timer=timer, **report_values)
+            if not timer.is_deleted and (timer.elapsed_seconds or timer.test_count or timer.notes.strip()):
+                consultant_id = assigned_consultant_id(timer.student_id)
+                if consultant_id:
+                    report = publish_report(timer, consultant_id)
                     sent += 1
-                    delivered_groups.add((consultant, timer.student, timer.study_date))
+                    delivered_groups.add((report.consultant, timer.student, timer.study_date))
             timer.delivered_at = now
             timer.save(update_fields=("elapsed_seconds", "running_since", "delivered_at", "updated_at"))
 

@@ -7,7 +7,7 @@
     <title>پنل مشاور | آکادمی پایه</title>
 
     <link rel="stylesheet" href="css/fonts.css?v=20261017_25">
-    <link rel="stylesheet" href="css/consultant.css?v=20261022_6">
+    <link rel="stylesheet" href="css/consultant.css?v=20261219_2">
     <link rel="stylesheet" href="css/consultations.css?v=20261017_25">
     <link rel="stylesheet" href="css/gatekeeper.css?v=20261023_1">
 </head>
@@ -107,7 +107,7 @@
                         <path d="M9 14l2 2 4-4"></path>
                     </svg>
                 </span>
-                <span>گزارش‌های مطالعه</span>
+                <span>گزارش‌ها</span>
             </a>
 
             <a href="#conversations" class="payeh-consultant__nav-item" data-page="conversations">
@@ -485,9 +485,9 @@
                                 <label>روز هفته<select name="weekday" id="planner-weekday-select"><option value="0">شنبه</option><option value="1">یکشنبه</option><option value="2">دوشنبه</option><option value="3">سه‌شنبه</option><option value="4">چهارشنبه</option><option value="5">پنجشنبه</option><option value="6">جمعه</option></select></label>
                                 <label>مدت مطالعه (دقیقه)<input name="planned_minutes" type="number" min="1" max="1440" value="120" required></label>
                                 <label>نوع فعالیت<select name="mode"><option value="test">حل تست</option><option value="written">حل تشریحی</option><option value="study">مطالعهٔ درس‌نامه</option></select></label>
-                                <label>تعداد تست<input name="test_count" type="number" min="0" max="500" value="0"></label>
+                                <label>هدف تست (تعداد)<input name="test_count" type="number" min="0" max="5000" value="0"></label>
                                 <label>رنگ باکس<select name="color"><option value="mint">سبز</option><option value="blue">آبی</option><option value="peach">هلویی</option><option value="lavender">یاسی</option><option value="rose">صورتی</option><option value="yellow">زرد</option></select></label>
-                                <label class="plan-instructions">توضیحات و تمرین‌ها<input name="instructions" id="planner-instructions-input" maxlength="500" placeholder="فصل، صفحات یا نکتهٔ مهم"></label>
+                                <label class="plan-instructions">تمرین‌ها و توضیحات تکلیف<textarea name="instructions" id="planner-instructions-input" rows="3" maxlength="500" placeholder="مثلاً تمرین‌های ۳ تا ۸ صفحهٔ ۴۲ و مرور تست‌های نشان‌دار"></textarea></label>
                             </div>
                             <div class="planner-submit-row">
                                 <button type="submit" class="planner-submit-btn">ثبت سهمیهٔ مطالعه برای این روز</button>
@@ -685,6 +685,18 @@
             <!-- ==========================================
                  VIEW 4: CONVERSATIONS
                  ========================================== -->
+            <div class="payeh-consultant__page-view" id="view-activities" style="display:none">
+                <section class="payeh-consultant__section">
+                    <h2>گزارش‌ها</h2>
+                    <div class="daily-report-tools">
+                        <label>دانش‌آموز <input type="search" id="consultant-report-search" placeholder="نام یا شماره موبایل"></label>
+                        <button type="button" id="refresh-reports" class="planner-submit-btn">به‌روزرسانی</button>
+                        <span id="consultant-report-filter-count" role="status"></span>
+                    </div>
+                    <div id="consultant-grouped-reports" class="consultant-study-reports-grid"></div>
+                </section>
+            </div>
+
             <div class="payeh-consultant__page-view" id="view-conversations" style="display: none;">
                 <section class="payeh-consultant__section consultant-inbox" id="consultant-conversation-rooms">
                     <div class="payeh-consultant__section-header"><div><span>پیام‌های مشاوره</span><h3>اتاق‌های گفت‌وگو</h3></div><span id="consultant-chat-room-count" class="chat-room-count">۰ اتاق</span></div>
@@ -880,7 +892,7 @@
 
 <script src="js/curriculum-data.js?v=20261017_25"></script>
 <script src="js/password-toggle.js?v=20261208_1"></script>
-<script src="js/consultant.js?v=20261208_1"></script>
+<script src="js/consultant.js?v=20261219_2"></script>
 
 </body>
 </html>

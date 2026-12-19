@@ -12,6 +12,7 @@ urlpatterns = [
     path("study-timers/action/", views.study_timer_action, name="study-timer-action"),
     path("study-timers/today/", views.study_timers_today, name="study-timers-today"),
     path("study-timers/create-box/", views.study_timer_create_box, name="study-timer-create-box"),
+    path("study-reports/submit/", views.submit_study_reports, name="submit-study-reports"),
     path("study-reports/", views.study_reports, name="study-reports"),
     path("study-reports/<int:report_id>/edit/", views.study_report_edit, name="study-report-edit"),
     path("study-reports/<int:report_id>/delete/", views.study_report_delete, name="study-report-delete"),

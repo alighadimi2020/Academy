@@ -8,7 +8,7 @@
     <title>پنل دانش‌آموز | آکادمی پایه</title>
 
     <link rel="stylesheet" href="css/fonts.css?v=20261019_3">
-    <link rel="stylesheet" href="css/student.css?v=20261022_8">
+    <link rel="stylesheet" href="css/student.css?v=20261219_2">
     <link rel="stylesheet" href="css/gatekeeper.css?v=20261023_1">
 </head>
 
@@ -158,6 +158,11 @@
                 <span>فعالیت‌های من</span>
             </a>
 
+
+            <a href="#feedback" class="payeh-student__nav-item" data-page="feedback">
+                <span class="payeh-student__nav-icon"><svg viewBox="0 0 24 24"><path d="M4 4h16v13H9l-5 4zM8 9h8M8 13h5"/></svg></span>
+                <span>بازخورد گزارش کارها</span>
+            </a>
 
             <a href="#consultant"
                class="payeh-student__nav-item"
@@ -532,7 +537,7 @@
                         </div>
                         <span class="study-plan-badge study-plan-badge--glass">۱۰ گزارش اخیر</span>
                     </div>
-                    <p class="student-consultant-intro">گزارش‌های روزهای قبل به عنوان سوابق نهایی ثبت شده و در ساعت ۱۲ شب هر روز به مشاور اختصاصی شما تحویل داده شده‌اند.</p>
+                    <p class="student-consultant-intro">گزارش‌های ارسالی هر درس، زمان مطالعه و تعداد تست انجام‌شده را اینجا ببینید.</p>
                     
                     <div class="student-glass-reports-container" id="student-glass-reports-container">
                         <div class="student-glass-reports-rail" id="student-glass-reports-rail">
@@ -543,10 +548,10 @@
 
                 <section class="payeh-student__card student-feedback-panel" id="student-feedbacks-section">
                     <div class="payeh-student__card-header">
-                        <div><span>توصیه‌ها و پاسخ‌های مشاور</span><h3>بازخوردهای مشاور روی گزارش‌های مطالعه</h3></div>
+                        <div><span>توصیه‌ها و پاسخ‌های مشاور</span><h3>بازخورد گزارش کارها</h3></div>
                         <span class="study-plan-badge" style="background:#eaf5fb;color:#0b72a8;">بازخورد تلگرام و پنل</span>
                     </div>
-                    <p class="student-consultant-intro">پاسخ‌ها و بازخوردهایی که مشاور با ریپلای روی گزارش مطالعهٔ شما در تلگرام ارسال می‌کند در این بخش نمایش داده می‌شود.</p>
+                    <p class="student-consultant-intro">پاسخ‌های مشاور را به تفکیک درس و تاریخ گزارش اینجا ببینید.</p>
                     <div id="student-feedbacks-list" class="student-feedbacks-list" aria-live="polite">
                         <p class="student-feedbacks-empty">در حال دریافت بازخوردهای مشاور…</p>
                     </div>
@@ -679,7 +684,7 @@
                             <div class="payeh-consultant-stat-box">
                                 <span class="payeh-stat-box-lbl">کل گزارش‌های ارسالی</span>
                                 <strong class="payeh-stat-box-val" id="myconsultant-stat-reports">۴۸ گزارش</strong>
-                                <small class="payeh-stat-box-hint">ثبت‌شده در ساعت ۱۲ شب</small>
+                                <small class="payeh-stat-box-hint">گزارش‌های ارسالی</small>
                             </div>
                             <div class="payeh-consultant-stat-box">
                                 <span class="payeh-stat-box-lbl">پاسخ‌ها و بازخوردهای مشاور</span>
@@ -694,7 +699,7 @@
                             <div class="payeh-consultant-stat-box">
                                 <span class="payeh-stat-box-lbl">وضعیت برنامه هفتگی</span>
                                 <strong class="payeh-stat-box-val" id="myconsultant-stat-plan">هفته جاری تنظیم‌شده</strong>
-                                <small class="payeh-stat-box-hint">۵۲ ساعت هدف مطالعاتی</small>
+                                <small class="payeh-stat-box-hint">هدف مطالعاتی هفته</small>
                             </div>
                         </div>
                     </section>
@@ -745,16 +750,16 @@
                                 <div class="payeh-plan-banner-content">
                                     <span class="payeh-plan-banner-tag">برنامه راهبردی هفته جاری</span>
                                     <h3>نقشه راه مطالعاتی تنظیم‌شده توسط مشاور اختصاصی</h3>
-                                    <p id="consultant-weekly-strategy-text">تمرکز ویژه این هفته: تثبیت فیزیک دوازدهم، ارتقای سرعت تست‌زنی زیست‌شناسی و جمع‌بندی سرفصل‌های آزمون جامع جمعه.</p>
+                                    <p id="consultant-weekly-strategy-text">زمان، هدف تست و تمرین‌های هر درس را در برنامهٔ روزانه ببینید.</p>
                                 </div>
                                 <div class="payeh-plan-banner-meta">
                                     <div class="payeh-plan-meta-item">
                                         <span>هدف کل ساعت:</span>
-                                        <strong id="consultant-plan-total-hours">۵۲ ساعت</strong>
+                                        <strong id="consultant-plan-total-hours">—</strong>
                                     </div>
                                     <div class="payeh-plan-meta-item">
                                         <span>هدف تست:</span>
-                                        <strong id="consultant-plan-total-tests">۷۵۰ تست</strong>
+                                        <strong id="consultant-plan-total-tests">—</strong>
                                     </div>
                                 </div>
                             </div>
@@ -1394,7 +1399,7 @@
 
 <script src="js/curriculum-data.js?v=20261022_7"></script>
 <script src="js/password-toggle.js?v=20261208_1"></script>
-<script src="js/student.js?v=20261219_1"></script>
+<script src="js/student.js?v=20261219_2"></script>
 
 </body>
 </html>

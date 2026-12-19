@@ -8,6 +8,7 @@ const initStudentApp = async () => {
         ranking: "رتبه‌بندی و لیگ برتر",
         performance: "عملکرد من",
         activities: "فعالیت‌های من",
+        feedback: "بازخورد گزارش کارها",
         consultant: "مشاور من",
         tasks: "برنامه و وظایف",
         profile: "پروفایل"
@@ -1197,66 +1198,23 @@ const initStudentApp = async () => {
         });
     };
 
+    const textHtml = value => {
+        const node = document.createElement("span");
+        node.textContent = value ?? "";
+        return node.innerHTML;
+    };
+    const planColors = ["mint", "blue", "peach", "lavender", "rose", "yellow"];
+    const lessonColor = (color, index) => planColors.includes(color) ? color : planColors[index % planColors.length];
+
     const renderConsultantFeedbacks = (feedbacks, consultantName) => {
         const container = document.getElementById("payeh-feedbacks-timeline");
         if (!container) return;
-
-        const defaultFeedbacks = [
-            {
-                id: "fb-1",
-                type: "voice",
-                category: "تحلیل شبانه گزارش مطالعه",
-                date_str: "امروز - ۱۸ آبان ۱۴۰۴",
-                time_str: "ساعت ۲۳:۴۵",
-                text: "گزارش امروزت رو با دقت بررسی کردم. کیفیت تست‌زنی زیست‌شناسی خیلی عالی بود، درصد پاسخگویی به بالای ۸۵٪ رسیده که نشون میده مرور دهم خوب جواب داده. برای فردا حتما مبحث دینامیک فیزیک رو اولویت اول بذار و تست‌های نشان‌دار رو دوباره حل کن. ویس تحلیل کامل رو پایین گوش بده:",
-                has_voice: true,
-                duration: "۰۲:۱۵"
-            },
-            {
-                id: "fb-2",
-                type: "analysis",
-                category: "توصیه راهبردی آزمون آزمایشی",
-                date_str: "دوشنبه - ۱۷ آبان ۱۴۰۴",
-                time_str: "ساعت ۲۳:۳۰",
-                text: "تحلیل کارنامه آزمون کانون: ترازت ۶۸۵۰ شده که نسبت به آزمون قبل ۱۲۰ واحد رشد داشته. نقطه ضعفی که دیدم در مدیریت زمان دفترچه شیمی بود. استراتژی زمان‌بندی تست‌های محاسباتی رو در جلسه روز چهارشنبه با هم مرور می‌کنیم.",
-                has_voice: false
-            },
-            {
-                id: "fb-3",
-                type: "reports",
-                category: "پاسخ به گزارش مطالعه",
-                date_str: "یکشنبه - ۱۶ آبان ۱۴۰۴",
-                time_str: "ساعت ۲۳:۵۰",
-                text: "مجموع مطالعه امروزت به ۸ ساعت و ۴۰ دقیقه رسید و ۲۱۰ تست زدی. عالی و منظم پیش رفتی. فقط سعی کن فاصله استراحت‌های بین پارت‌ها از ۱۵ دقیقه بیشتر نشه تا تمرکزت در پارت آخر حفظ بمونه.",
-                has_voice: true,
-                duration: "۰۱:۴۵"
-            },
-            {
-                id: "fb-4",
-                type: "analysis",
-                category: "تنظیم نقشه راه هفتگی",
-                date_str: "شنبه - ۱۵ آبان ۱۴۰۴",
-                time_str: "ساعت ۲۲:۱۵",
-                text: "برنامه راهبردی این هفته برات بارگذاری شد. ۵۲ ساعت مطالعه همراه با ۷۵۰ تست هدف‌گذاری شده. لطفا فردا طبق جدول شروع کن و تایمرهای پنل رو روشن نگه دار.",
-                has_voice: false
-            },
-            {
-                id: "fb-5",
-                type: "voice",
-                category: "پاسخ به گزارش مطالعه و ویس تحلیلی",
-                date_str: "جمعه - ۱۴ آبان ۱۴۰۴",
-                time_str: "ساعت ۲۱:۰۰",
-                text: "خسته نباشی بابت جمع‌بندی پایان هفته. عملکردت در درس ریاضی پیشرفت چشمگیری داشته. نکات مهم خلاصه‌نویسی و تست‌های تله‌دار رو در ویس برات توضیح دادم:",
-                has_voice: true,
-                duration: "۰۳:۱۰"
-            }
-        ];
 
         let combined = [];
         if (feedbacks && feedbacks.length) {
             const apiItems = feedbacks.map((fb, idx) => {
                 const hasVoice = Boolean(fb.voice_url);
-                const durationSeconds = fb.voice_duration || 135;
+                const durationSeconds = fb.voice_duration || 0;
                 const m = Math.floor(durationSeconds / 60);
                 const s = durationSeconds % 60;
                 const fa = new Intl.NumberFormat("fa-IR", { minimumIntegerDigits: 2 });
@@ -1264,13 +1222,13 @@ const initStudentApp = async () => {
                 return {
                     id: `api-fb-${fb.id || idx}`,
                     type: hasVoice ? "voice" : "reports",
-                    category: hasVoice ? "پاسخ صوتی به گزارش مطالعه" : "پاسخ به گزارش مطالعه",
+                    category: [fb.subject, fb.topic].filter(Boolean).join(" · ") || "بازخورد روزانه",
                     date_str: toPersianDate(fb.study_date || fb.created_at),
-                    time_str: toPersianTime(fb.created_at) ? `ساعت ${toPersianTime(fb.created_at)}` : "",
+                    time_str: toPersianTime(fb.created_iso || fb.created_at) ? `ساعت ${toPersianTime(fb.created_iso || fb.created_at)}` : "",
                     text: fb.feedback_text || (hasVoice ? "پیام صوتی ارسالی از مشاور برای گزارش این روز." : "گزارش شما بررسی و در سامانه تایید گردید."),
                     has_voice: hasVoice,
                     voice_url: fb.voice_url || "",
-                    duration: durStr
+                    duration: durationSeconds ? durStr : "پخش"
                 };
             });
             combined = apiItems;
@@ -1303,11 +1261,11 @@ const initStudentApp = async () => {
                 <div class="payeh-feedback-item-header">
                     <div class="payeh-feedback-meta-wrap">
                         <span class="payeh-feedback-date-pill">${item.date_str} ${item.time_str ? `· ${item.time_str}` : ""}</span>
-                        <span class="payeh-feedback-type-badge">${item.category}</span>
+                        <span class="payeh-feedback-type-badge">${textHtml(item.category)}</span>
                     </div>
-                    <span class="payeh-feedback-consultant-tag">${consultantName}</span>
+                    <span class="payeh-feedback-consultant-tag">${textHtml(consultantName)}</span>
                 </div>
-                <p class="payeh-feedback-item-body">${item.text}</p>
+                <p class="payeh-feedback-item-body">${textHtml(item.text)}</p>
                 ${item.has_voice ? `
                     <div class="payeh-voice-player" data-playing="false" data-audio-id="${item.id}" data-voice-url="${item.voice_url || ''}">
                         <button type="button" class="payeh-voice-play-btn" title="پخش بازخورد صوتی مشاور">
@@ -1341,15 +1299,22 @@ const initStudentApp = async () => {
         const weekdayNames = ["شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه"];
         const todayName = new Intl.DateTimeFormat("fa-IR", { weekday: "long", timeZone: "Asia/Tehran" }).format(new Date());
 
+        const minutes = sessions.reduce((sum, row) => sum + row.planned_minutes, 0);
+        const tests = sessions.reduce((sum, row) => sum + row.test_count, 0);
+        const duration = [minutes >= 60 && `${faDigit(Math.floor(minutes / 60))} ساعت`,
+            minutes % 60 && `${faDigit(minutes % 60)} دقیقه`].filter(Boolean).join(" و ");
+        document.getElementById("consultant-plan-total-hours").textContent = duration || "۰ دقیقه";
+        document.getElementById("consultant-plan-total-tests").textContent = `${faDigit(tests)} تست`;
         const defaultPlanDays = weekdayNames.map((day, weekday) => ({
             day,
             tag: todayName === day ? "امروز" : "برنامه هفتگی",
             is_today: todayName === day,
             sessions: (sessions || []).filter(s => s.weekday === weekday).map(s => ({
-                subj: s.subject,
-                time: `${s.planned_minutes} دقیقه`,
-                tests: s.test_count ? `${s.test_count} تست` : "",
-                note: s.instructions || ""
+                subj: textHtml(s.subject),
+                color: lessonColor(s.color, s.id),
+                time: `${faDigit(s.planned_minutes)} دقیقه`,
+                tests: s.test_count ? `${faDigit(s.test_count)} تست` : "",
+                note: textHtml(s.instructions)
             }))
         }));
 
@@ -1361,13 +1326,13 @@ const initStudentApp = async () => {
                 </div>
                 <div class="payeh-consultant-day-sessions">
                     ${item.sessions.map(s => `
-                        <div class="payeh-consultant-session-row">
+                        <div class="payeh-consultant-session-row" data-lesson="${s.color}">
                             <span class="payeh-session-subj">${s.subj}</span>
                             <div class="payeh-session-meta">
                                 <span>${s.time}</span>
                                 <span>${s.tests}</span>
                             </div>
-                            <span style="font-size:10px;color:#94A3B8;margin-top:2px;">${s.note}</span>
+                            <span class="lesson-note">${s.note}</span>
                         </div>
                     `).join("")}
                 </div>
@@ -1379,55 +1344,17 @@ const initStudentApp = async () => {
         const tbody = document.getElementById("payeh-reports-log-tbody");
         if (!tbody) return;
 
-        const defaultLogs = [
-            {
-                date: "سه‌شنبه - ۱۹ آبان ۱۴۰۴",
-                hours: "۷ ساعت و ۴۵ دقیقه",
-                tests: "۱۸۵ تست",
-                status_html: '<span class="payeh-status-pill-ok"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> تایید با ویس تحلیلی</span>',
-                answer: "گزارش در ساعت ۲۳:۴۰ دریافت شد. بررسی زیست و فیزیک عالی، ویس تحلیلی ۲ دقیقه‌ای در تلگرام و پنل ثبت گردید."
-            },
-            {
-                date: "دوشنبه - ۱۸ آبان ۱۴۰۴",
-                hours: "۸ ساعت و ۱۵ دقیقه",
-                tests: "۲۱۰ تست",
-                status_html: '<span class="payeh-status-pill-ok"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> بررسی و تایید نهایی</span>',
-                answer: "تست‌زنی ریاضی رشد ۲۰ درصدی داشته، سرعت مناسب بود. استراتژی زمان‌بندی شیمی برای آزمون جمعه به برنامه اضافه شد."
-            },
-            {
-                date: "یکشنبه - ۱۷ آبان ۱۴۰۴",
-                hours: "۶ ساعت و ۳۰ دقیقه",
-                tests: "۱۴۰ تست",
-                status_html: '<span class="payeh-status-pill-ok"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> تایید شده</span>',
-                answer: "افت جزئی ساعت مطالعه در پارت دوم جبران شد. تمرکز روی تست‌های نزده شیمی مورد تایید است."
-            },
-            {
-                date: "شنبه - ۱۶ آبان ۱۴۰۴",
-                hours: "۸ ساعت و ۴۰ دقیقه",
-                tests: "۲۲۵ تست",
-                status_html: '<span class="payeh-status-pill-ok"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> تایید با ویس راهبردی</span>',
-                answer: "شروع فوق‌العاده هفته. تسلط روی ژنتیک دوازدهم در پاسخ به تست‌ها کاملاً مشهود بود. انضباط عالی."
-            },
-            {
-                date: "جمعه - ۱۵ آبان ۱۴۰۴",
-                hours: "۵ ساعت و ۲۰ دقیقه",
-                tests: "۱۲۰ تست",
-                status_html: '<span class="payeh-status-pill-ok"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> بررسی تحلیل آزمون</span>',
-                answer: "کارنامه آزمون جمعه کامل تحلیل شد؛ درصد زیست ۷۶٪ و فیزیک ۶۸٪ عالی است. نقاط ضعف در محاسبات شیمی شناسایی شد."
-            }
-        ];
-
         let displayRows = [];
         if (reports && reports.length) {
             const apiRows = reports.slice(0, 10).map((r, idx) => {
-                const fb = (feedbacks || []).find(f => f.study_date === r.study_date) || feedbacks[idx];
+                const fb = r.feedbacks?.[0];
                 const hoursVal = r.minutes ? `${Math.floor(r.minutes / 60)} ساعت و ${r.minutes % 60} دقیقه` : "۰ دقیقه";
                 const testsVal = r.test_count ? `${new Intl.NumberFormat("fa-IR").format(r.test_count)} تست` : "۰ تست";
                 return {
-                    date: toPersianDate(r.study_date),
+                    date: `${toPersianDate(r.study_date)} · ${textHtml(r.subject)}`,
                     hours: hoursVal,
                     tests: testsVal,
-                    status_html: '<span class="payeh-status-pill-ok"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> بررسی و تایید شده</span>',
+                    status_html: fb ? '<span class="payeh-status-pill-ok"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"/></svg> بازخورد ثبت شد</span>' : "در انتظار بازخورد",
                     answer: fb ? fb.feedback_text : "هنوز بازخوردی ثبت نشده است."
                 };
             });
@@ -1440,10 +1367,32 @@ const initStudentApp = async () => {
                 <td style="font-weight:700;color:#0753A8;">${row.hours}</td>
                 <td style="font-weight:700;color:#0F172A;">${row.tests}</td>
                 <td>${row.status_html}</td>
-                <td style="color:#475569;line-height:1.7;font-size:12.5px;max-width:380px;">${row.answer}</td>
+                <td style="color:#475569;line-height:1.7;font-size:12.5px;max-width:380px;">${textHtml(row.answer)}</td>
             </tr>
         `).join("");
     };
+
+    // Tab switching
+    document.querySelectorAll(".payeh-events-tab[data-events-tab]").forEach(tabBtn => {
+        tabBtn.onclick = () => {
+            const targetTab = tabBtn.dataset.eventsTab;
+            consultantEventsTab = targetTab;
+            document.querySelectorAll(".payeh-events-tab").forEach(b => b.classList.toggle("active", b === tabBtn));
+
+            const panels = {
+                "feedbacks": "events-panel-feedbacks",
+                "weekly-plan": "events-panel-weekly-plan",
+                "reports-stats": "events-panel-reports-stats"
+            };
+
+            Object.entries(panels).forEach(([tabKey, panelId]) => {
+                const panel = document.getElementById(panelId);
+                if (panel) {
+                    panel.style.display = (tabKey === targetTab) ? "flex" : "none";
+                }
+            });
+        };
+    });
 
     const loadConsultantView = async () => {
         const fa = new Intl.NumberFormat("fa-IR");
@@ -1530,7 +1479,7 @@ const initStudentApp = async () => {
             planTextEl.textContent = assignedReq?.plan_label ? `پلن ${assignedReq.plan_label}` : "بدون پلن فعال";
         }
         if (daysTextEl) {
-            const daysCount = reports.length;
+            const daysCount = new Set(reports.map(r => r.study_date)).size;
             daysTextEl.textContent = `${fa.format(daysCount)} روز همراهی مستمر`;
         }
 
@@ -1554,7 +1503,7 @@ const initStudentApp = async () => {
         const kpiFeedbacks = document.getElementById("kpi-reviewed-feedbacks");
         const kpiAvgTime = document.getElementById("kpi-avg-time");
 
-        if (kpiReports) kpiReports.textContent = `${fa.format(totalReportsCount)} روز`;
+        if (kpiReports) kpiReports.textContent = `${fa.format(new Set(reports.map(r => r.study_date)).size)} روز`;
         if (kpiRate) kpiRate.textContent = "—";
         if (kpiFeedbacks) kpiFeedbacks.textContent = `${fa.format(totalFeedbacksCount)} پاسخ`;
         if (kpiAvgTime) kpiAvgTime.textContent = "—";
@@ -1580,28 +1529,6 @@ const initStudentApp = async () => {
                 }
             };
         }
-
-        // Tab switching
-        document.querySelectorAll(".payeh-events-tab[data-events-tab]").forEach(tabBtn => {
-            tabBtn.onclick = () => {
-                const targetTab = tabBtn.dataset.eventsTab;
-                consultantEventsTab = targetTab;
-                document.querySelectorAll(".payeh-events-tab").forEach(b => b.classList.toggle("active", b === tabBtn));
-
-                const panels = {
-                    "feedbacks": "events-panel-feedbacks",
-                    "weekly-plan": "events-panel-weekly-plan",
-                    "reports-stats": "events-panel-reports-stats"
-                };
-
-                Object.entries(panels).forEach(([tabKey, panelId]) => {
-                    const panel = document.getElementById(panelId);
-                    if (panel) {
-                        panel.style.display = (tabKey === targetTab) ? "flex" : "none";
-                    }
-                });
-            };
-        });
 
         // Tab 1: Feedbacks
         renderConsultantFeedbacks(feedbacks, consultantName);
@@ -1662,7 +1589,10 @@ const initStudentApp = async () => {
             const v = document.getElementById("view-dashboard");
             if (v) { v.classList.add("active"); v.style.display = "block"; }
 
-            if (name === "tasks" || name === "activities") {
+            if (name === "feedback") {
+                loadStudyFeedbacks();
+                document.getElementById("student-feedbacks-section").scrollIntoView({behavior:"smooth"});
+            } else if (name === "tasks" || name === "activities") {
                 document.getElementById("student-study-plan")?.scrollIntoView({ behavior: "smooth", block: "start" });
             } else {
                 window.scrollTo({ top: 0, behavior: "smooth" });
@@ -2292,6 +2222,59 @@ const initStudentApp = async () => {
         }
     });
 
+    const showConfirmWarning = (message, title = "تأیید حذف") => {
+        return new Promise((resolve) => {
+            const modal = document.getElementById("studentConfirmDeleteModal");
+            const titleEl = document.getElementById("studentConfirmDeleteTitle");
+            const msgEl = document.getElementById("studentConfirmDeleteMessage");
+            const okBtn = document.getElementById("studentConfirmDeleteOkBtn");
+            const cancelBtn = document.getElementById("studentConfirmDeleteCancelBtn");
+            const closeBtn = document.getElementById("studentConfirmDeleteClose");
+
+            if (!modal || !okBtn || !cancelBtn) {
+                resolve(window.confirm(message));
+                return;
+            }
+
+            if (titleEl) titleEl.textContent = title;
+            if (msgEl) msgEl.textContent = message;
+
+            modal.style.display = "flex";
+            modal.setAttribute("aria-hidden", "false");
+
+            const cleanup = () => {
+                modal.style.display = "none";
+                modal.setAttribute("aria-hidden", "true");
+                okBtn.removeEventListener("click", onOk);
+                cancelBtn.removeEventListener("click", onCancel);
+                if (closeBtn) closeBtn.removeEventListener("click", onCancel);
+                modal.removeEventListener("click", onBackdrop);
+            };
+
+            const onOk = () => {
+                cleanup();
+                resolve(true);
+            };
+
+            const onCancel = () => {
+                cleanup();
+                resolve(false);
+            };
+
+            const onBackdrop = (e) => {
+                if (e.target === modal) {
+                    cleanup();
+                    resolve(false);
+                }
+            };
+
+            okBtn.addEventListener("click", onOk);
+            cancelBtn.addEventListener("click", onCancel);
+            if (closeBtn) closeBtn.addEventListener("click", onCancel);
+            modal.addEventListener("click", onBackdrop);
+        });
+    };
+
     async function loadStudyPlan() {
         const week = document.getElementById("study-week"), box = document.getElementById("study-now"), dateLabel = document.getElementById("study-date");
         if (!week || !box) return;
@@ -2308,6 +2291,7 @@ const initStudentApp = async () => {
             ]);
             const payload = await safeParseJson(response), timerData = await safeParseJson(timerResponse);
             if (!response.ok) throw new Error(payload.detail || "برنامه دریافت نشد.");
+            if (!timerResponse.ok) throw new Error(timerData.detail || "باکس‌ها دریافت نشدند.");
 
             const sessions = payload.results || [];
             let timersList = (timerData.results || []).map(x => ({
@@ -2351,59 +2335,6 @@ const initStudentApp = async () => {
                     if ((clean.includes("دینی") || clean.includes("دین و زندگی")) && (c.title.includes("دین") || c.title.includes("دینی"))) return c;
                 }
                 return null;
-            };
-
-            const showConfirmWarning = (message, title = "تأیید حذف") => {
-                return new Promise((resolve) => {
-                    const modal = document.getElementById("studentConfirmDeleteModal");
-                    const titleEl = document.getElementById("studentConfirmDeleteTitle");
-                    const msgEl = document.getElementById("studentConfirmDeleteMessage");
-                    const okBtn = document.getElementById("studentConfirmDeleteOkBtn");
-                    const cancelBtn = document.getElementById("studentConfirmDeleteCancelBtn");
-                    const closeBtn = document.getElementById("studentConfirmDeleteClose");
-
-                    if (!modal || !okBtn || !cancelBtn) {
-                        resolve(window.confirm(message));
-                        return;
-                    }
-
-                    if (titleEl) titleEl.textContent = title;
-                    if (msgEl) msgEl.textContent = message;
-
-                    modal.style.display = "flex";
-                    modal.setAttribute("aria-hidden", "false");
-
-                    const cleanup = () => {
-                        modal.style.display = "none";
-                        modal.setAttribute("aria-hidden", "true");
-                        okBtn.removeEventListener("click", onOk);
-                        cancelBtn.removeEventListener("click", onCancel);
-                        if (closeBtn) closeBtn.removeEventListener("click", onCancel);
-                        modal.removeEventListener("click", onBackdrop);
-                    };
-
-                    const onOk = () => {
-                        cleanup();
-                        resolve(true);
-                    };
-
-                    const onCancel = () => {
-                        cleanup();
-                        resolve(false);
-                    };
-
-                    const onBackdrop = (e) => {
-                        if (e.target === modal) {
-                            cleanup();
-                            resolve(false);
-                        }
-                    };
-
-                    okBtn.addEventListener("click", onOk);
-                    cancelBtn.addEventListener("click", onCancel);
-                    if (closeBtn) closeBtn.addEventListener("click", onCancel);
-                    modal.addEventListener("click", onBackdrop);
-                });
             };
 
             const formatDuration = (mins) => {
@@ -2480,6 +2411,7 @@ const initStudentApp = async () => {
                         rows.forEach(item => {
                             const card = document.createElement("article");
                             card.className = "study-session";
+                            card.dataset.lesson = lessonColor(item.color, item.id);
                             const accentColor = palette[item.color] || palette.mint;
                             card.style.setProperty("--session-color", accentColor);
 
@@ -2499,6 +2431,7 @@ const initStudentApp = async () => {
                                     ? "حل تشریحی" 
                                     : "مطالعهٔ درس‌نامه";
 
+                            if (item.mode !== "test" && item.test_count) modeBadge.textContent += ` · ${fa.format(item.test_count)} تست`;
                             headRow.append(title, modeBadge);
 
                             // Row 2: Required Time badge (زمان مورد نیاز)
@@ -2544,10 +2477,74 @@ const initStudentApp = async () => {
                 }
             }
 
-            const csrf = getCsrfToken;
 
             let isAddingBox = false;
+            let receipt = "";
+            function reportFields(timer) {
+                const fields = document.createElement("div");
+                fields.className = "lesson-fields";
+                const tests = document.createElement("label");
+                tests.className = "lesson-count";
+                tests.textContent = "تعداد تست انجام‌شده";
+                const count = document.createElement("input");
+                count.type = "number";
+                count.inputMode = "numeric";
+                count.min = "0";
+                count.max = "5000";
+                count.placeholder = "۰";
+                count.value = timer.test_count || "";
+                count.disabled = Boolean(timer.delivered);
+                count.oninput = () => { timer.test_count = count.value; };
+                tests.append(count);
+                const notes = document.createElement("label");
+                notes.textContent = "تمرین‌های حل‌شده و توضیحات";
+                const area = document.createElement("textarea");
+                area.className = "study-box-notes";
+                area.maxLength = 1000;
+                area.rows = 3;
+                area.placeholder = "مثلاً تمرین‌های ۳ تا ۸ صفحهٔ ۴۲ را حل کردم. در سؤال ۶ اشکال دارم.";
+                area.value = timer.notes || "";
+                area.disabled = Boolean(timer.delivered);
+                area.oninput = () => { timer.notes = area.value; };
+                notes.append(area);
+                fields.append(tests, notes);
+                return {fields, area};
+            }
 
+            async function submitReports(timers) {
+                const pending = timers.find(t => t.draftHours || t.draftMinutes);
+                if (pending) {
+                    alert(`ابتدا زمان واردشده برای ${pending.subject} را با دکمهٔ ثبت اصلاح دستی ذخیره کنید.`);
+                    return;
+                }
+                const entries = timers.filter(t => !t.delivered).map(t => ({
+                    id: t.id, test_count: Number(t.test_count || 0), notes: t.notes || "",
+                }));
+                if (entries.some(t => !Number.isInteger(t.test_count) || t.test_count < 0 || t.test_count > 5000)) {
+                    alert("تعداد تست باید عدد صحیح بین صفر و ۵۰۰۰ باشد.");
+                    return;
+                }
+                if (!window.confirm("زمان‌سنج درس‌های انتخاب‌شده متوقف و گزارش برای مشاور ارسال شود؟")) return;
+                box.inert = true;
+                try {
+                    const res = await secureFetch("/api/consultations/study-reports/submit/", {
+                        method: "POST", body: JSON.stringify({entries}),
+                    });
+                    if (!res.ok) throw new Error(res.data.detail || "ارسال گزارش انجام نشد.");
+                    for (const row of res.data.results) {
+                        Object.assign(timersList.find(t => t.id === row.id), row, {clientSince: null});
+                    }
+                    receipt = `گزارش ${fa.format(res.data.results.length)} درس به مشاور ارسال شد.`;
+                    renderTodayBoxes();
+                    await refreshHistory();
+                } catch (error) {
+                    alert(error.message);
+                } finally {
+                    box.inert = false;
+                }
+            }
+
+            const draft = {test_count: 0, notes: ""};
             function renderTodayBoxes() {
                 box.hidden = false;
                 box.className = "study-today-section";
@@ -2564,7 +2561,7 @@ const initStudentApp = async () => {
                 h3.textContent = "گزارش مطالعهٔ امروز";
                 const desc = document.createElement("p");
                 desc.className = "study-today-desc";
-                desc.textContent = "هر درس باکس مجزا دارد. زمان ثبت و در ساعت ۱۲ شب به‌صورت خودکار روانه پنل مشاور می‌شود.";
+                desc.textContent = "گزارش هر درس را جدا یا همه را با هم بفرستید. فعالیت‌های ذخیره‌شده ساعت ۱۲ شب هم خودکار ارسال می‌شوند.";
                 titleWrap.append(h3, desc);
 
                 const actions = document.createElement("div");
@@ -2584,9 +2581,22 @@ const initStudentApp = async () => {
                     renderTodayBoxes();
                 });
 
-                actions.append(badge, addBtn);
+                const sendDay = document.createElement("button");
+                sendDay.type = "button";
+                sendDay.className = "study-add-box-btn send-day";
+                sendDay.textContent = "ارسال گزارش روزانه";
+                sendDay.disabled = !timersList.length;
+                sendDay.onclick = () => submitReports(timersList);
+                actions.append(badge, addBtn, sendDay);
                 topbar.append(titleWrap, actions);
                 box.append(topbar);
+                if (receipt) {
+                    const message = document.createElement("p");
+                    message.className = "report-receipt";
+                    message.setAttribute("role", "status");
+                    message.textContent = receipt;
+                    box.append(message);
+                }
 
                 // Add Box Panel (Curriculum Cascading)
                 if (isAddingBox && timersList.length < 30) {
@@ -2778,6 +2788,19 @@ const initStudentApp = async () => {
                     });
 
                     updateChapters();
+                    const draftFields = reportFields(draft);
+                    const duration = document.createElement("label");
+                    duration.textContent = "زمان مطالعه (دقیقه) · اختیاری";
+                    const minutes = document.createElement("input");
+                    minutes.type = "number";
+                    minutes.inputMode = "numeric";
+                    minutes.min = "0";
+                    minutes.max = "1440";
+                    minutes.placeholder = "۰";
+                    minutes.value = draft.minutes || "";
+                    minutes.oninput = () => { draft.minutes = minutes.value; };
+                    duration.append(minutes);
+                    draftFields.fields.prepend(duration);
 
                     // Actions Row
                     const cascadeActions = document.createElement("div");
@@ -2793,6 +2816,7 @@ const initStudentApp = async () => {
                     cancelBtn.textContent = "انصراف";
                     cancelBtn.addEventListener("click", () => {
                         isAddingBox = false;
+                        Object.assign(draft, {test_count: 0, notes: "", minutes: ""});
                         renderTodayBoxes();
                     });
 
@@ -2837,7 +2861,7 @@ const initStudentApp = async () => {
                         try {
                             const res = await secureFetch("/api/consultations/study-timers/create-box/", {
                                 method: "POST",
-                                body: JSON.stringify({ subject: finalSubject, topic: finalTopic })
+                                body: JSON.stringify({ subject: finalSubject, topic: finalTopic, minutes: Number(minutes.value), test_count: Number(draft.test_count), notes: draft.notes })
                             });
                             if (!res.ok) throw new Error(res.data.detail || "ایجاد باکس انجام نشد.");
                             timersList.push({
@@ -2845,6 +2869,7 @@ const initStudentApp = async () => {
                                 clientSince: null
                             });
                             isAddingBox = false;
+                            Object.assign(draft, {test_count: 0, notes: "", minutes: ""});
                             renderTodayBoxes();
                         } catch (err) {
                             msg.textContent = err.message || "خطا در ایجاد باکس.";
@@ -2853,7 +2878,7 @@ const initStudentApp = async () => {
                     });
 
                     cascadeActions.append(submitBtn, cancelBtn, msg);
-                    cascadeWrap.append(cascadeRow, cascadeActions);
+                    cascadeWrap.append(cascadeRow, draftFields.fields, cascadeActions);
                     addPanel.append(cascadeWrap);
                     box.append(addPanel);
                 }
@@ -2872,10 +2897,11 @@ const initStudentApp = async () => {
                     grid.append(emptyCard);
                 }
 
-                timersList.forEach(timer => {
+                timersList.forEach((timer, index) => {
                     const card = document.createElement("article");
                     card.className = `study-box-card${timer.running ? " is-running" : ""}${timer.finished ? " is-finished" : ""}${timer.delivered ? " is-delivered" : ""}`;
                     card.id = `study-box-card-${timer.id}`;
+                    card.dataset.lesson = lessonColor(timer.color, index);
 
                     // Header
                     // Header with Subject & Edit Subject button
@@ -2910,7 +2936,7 @@ const initStudentApp = async () => {
                     deleteBtn.className = "study-box-delete-btn";
                     deleteBtn.title = "حذف این باکس مطالعه";
                     deleteBtn.innerHTML = `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path><line x1="10" y1="11" x2="10" y2="17"></line><line x1="14" y1="11" x2="14" y2="17"></line></svg>`;
-                    deleteBtn.disabled = Boolean(timer.delivered);
+                    deleteBtn.disabled = Boolean(timer.delivered || timer.submitted);
 
                     deleteBtn.addEventListener("click", async () => {
                         const confirmed = await showConfirmWarning(
@@ -2924,6 +2950,16 @@ const initStudentApp = async () => {
                     headerActions.append(tag, deleteBtn);
                     header.append(subjWrap, headerActions);
                     card.append(header);
+                    if (timer.is_planned) {
+                        const assignment = document.createElement("div");
+                        assignment.className = "lesson-assignment";
+                        assignment.textContent = [
+                            `تکلیف مشاور · ${fa.format(timer.planned_minutes)} دقیقه` +
+                                (timer.planned_tests ? ` · ${fa.format(timer.planned_tests)} تست` : ""),
+                            timer.instructions,
+                        ].filter(Boolean).join("\n");
+                        card.append(assignment);
+                    }
 
                     // Inline Subject Edit Container (hidden by default)
                     const subjEditRow = document.createElement("div");
@@ -3117,7 +3153,7 @@ const initStudentApp = async () => {
                         stateBadge.textContent = "در حال مطالعه";
                     } else if (timer.finished) {
                         stateBadge.className += " badge--finished";
-                        stateBadge.textContent = "ثبت‌شده (ارسال ۱۲ شب)";
+                        stateBadge.textContent = timer.submitted ? "ارسال‌شده به مشاور" : "ثبت‌شده";
                     } else if (timer.elapsed_seconds > 0) {
                         stateBadge.className += " badge--paused";
                         stateBadge.textContent = "استپ / توقف موقت";
@@ -3160,37 +3196,14 @@ const initStudentApp = async () => {
                     const finishBtn = document.createElement("button");
                     finishBtn.type = "button";
                     finishBtn.className = `study-box-btn study-btn--finish${timer.finished ? " is-registered" : ""}`;
-                    finishBtn.textContent = timer.finished ? "✔ ثبت شد (ارسال ۱۲ شب)" : "⏹ اتمام و ثبت گزارش";
+                    finishBtn.textContent = timer.submitted ? "به‌روزرسانی گزارش" : "ارسال گزارش درس";
                     finishBtn.disabled = Boolean(timer.delivered);
 
                     actionGroup.append(startBtn, pauseBtn, finishBtn);
                     card.append(actionGroup);
 
-                    const testsLabel = document.createElement("label");
-                    testsLabel.textContent = "تعداد تست انجام‌شده ";
-                    const testsInput = document.createElement("input");
-                    testsInput.type = "number";
-                    testsInput.className = "study-manual-num";
-                    testsInput.min = "0";
-                    testsInput.max = "5000";
-                    testsInput.value = timer.test_count ?? 0;
-                    testsInput.disabled = Boolean(timer.delivered);
-                    testsInput.addEventListener("input", () => {
-                        timer.test_count = testsInput.value;
-                    });
-                    testsLabel.append(testsInput);
-                    card.append(testsLabel);
-
-                    const notesArea = document.createElement("textarea");
-                    notesArea.className = "study-box-notes";
-                    notesArea.maxLength = 1000;
-                    notesArea.placeholder = "توضیحات و گزارش کار (مباحث یا صفحات مطالعه‌شده)...";
-                    notesArea.value = timer.notes || "";
-                    notesArea.disabled = Boolean(timer.delivered);
-                    notesArea.addEventListener("input", () => {
-                        timer.notes = notesArea.value;
-                    });
-                    card.append(notesArea);
+                    const {fields, area: notesArea} = reportFields(timer);
+                    card.append(fields);
 
                     // Quick Note Save Row
                     const noteSaveRow = document.createElement("div");
@@ -3240,7 +3253,8 @@ const initStudentApp = async () => {
                     hoursInput.min = "0";
                     hoursInput.max = "24";
                     hoursInput.className = "study-manual-num";
-                    hoursInput.value = "";
+                    hoursInput.value = timer.draftHours || "";
+                    hoursInput.oninput = () => { timer.draftHours = hoursInput.value; };
                     hoursInput.placeholder = "۰";
                     hoursInput.disabled = Boolean(timer.delivered) || Number(timer.edits_remaining ?? 5) <= 0;
                     hLabel.append(hoursInput);
@@ -3253,7 +3267,8 @@ const initStudentApp = async () => {
                     minutesInput.min = "0";
                     minutesInput.max = "59";
                     minutesInput.className = "study-manual-num";
-                    minutesInput.value = "";
+                    minutesInput.value = timer.draftMinutes || "";
+                    minutesInput.oninput = () => { timer.draftMinutes = minutesInput.value; };
                     minutesInput.placeholder = "۰";
                     minutesInput.disabled = Boolean(timer.delivered) || Number(timer.edits_remaining ?? 5) <= 0;
                     mLabel.append(minutesInput);
@@ -3273,12 +3288,14 @@ const initStudentApp = async () => {
                     statusMsg.className = "study-box-status";
                     if (timer.delivered) {
                         statusMsg.textContent = "📤 گزارش این درس ساعت ۱۲ شب برای مشاور ارسال شد.";
+                    } else if (timer.submitted && !timer.running) {
+                        statusMsg.textContent = "گزارش به مشاور ارسال شد. تغییرات ذخیره‌شده تا نیمه‌شب در همین گزارش اعمال می‌شوند.";
                     } else if (timer.finished) {
                         statusMsg.textContent = "✅ گزارش این درس ثبت شده و ساعت ۱۲ شب ارسال خواهد شد. تا قبل از ۱۲ شب می‌توانید با «ادامهٔ مطالعه» زمان بیشتری بیفزایید یا زمان مطالعه‌شده و توضیحات را ویرایش کنید.";
                     } else if (timer.running) {
                         statusMsg.textContent = "⏱ در حال مطالعه… برای وقفه «استپ و توقف موقت» را بزنید.";
                     } else if (timer.elapsed_seconds > 0) {
-                        statusMsg.textContent = "⏸ زمان متوقف است (استپ). می‌توانید «ادامهٔ مطالعه» را بزنید یا با «اتمام و ثبت گزارش» آن را ثبت کنید.";
+                        statusMsg.textContent = "⏸ زمان متوقف است (استپ). می‌توانید «ادامهٔ مطالعه» را بزنید یا با «ارسال گزارش درس» آن را ثبت کنید.";
                     } else {
                         statusMsg.textContent = "آماده برای شروع مطالعهٔ این درس.";
                     }
@@ -3295,14 +3312,7 @@ const initStudentApp = async () => {
                     pauseBtn.addEventListener("click", () => {
                         performAction(timer.id, "pause", null, notesArea.value);
                     });
-                    finishBtn.addEventListener("click", () => {
-                        const confirmMsg = timer.finished
-                            ? "می‌خواهی تغییرات گزارش را برای ارسال ساعت ۱۲ شب به‌روزرسانی کنی؟"
-                            : "مطمئنی مطالعهٔ این درس را به پایان رساندی؟ گزارش نهایی ساعت ۱۲ شب برای مشاور ارسال می‌شود و تا قبل از ۱۲ شب هم قابل ویرایش است.";
-                        if (window.confirm(confirmMsg)) {
-                            performAction(timer.id, "finish", null, notesArea.value);
-                        }
-                    });
+                    finishBtn.addEventListener("click", () => submitReports([timer]));
                     manualSaveBtn.addEventListener("click", () => {
                         const hVal = hoursInput.value.trim();
                         const mVal = minutesInput.value.trim();
@@ -3338,6 +3348,7 @@ const initStudentApp = async () => {
                     card.style.pointerEvents = "none";
                 }
                 try {
+                    receipt = "";
                     const payload = { timer_id: timerId, action: actionName, notes: notesVal, ...extra };
                     if (actionName !== "delete") {
                         const timer = timersList.find(t => t.id === timerId);
@@ -3376,11 +3387,14 @@ const initStudentApp = async () => {
                     if (idx !== -1) {
                         timersList[idx] = {
                             ...timersList[idx],
+                            ...(minutes !== null ? {draftHours: "", draftMinutes: ""} : {}),
                             ...d,
                             clientSince: d.running ? Date.now() : null
                         };
                     }
+                    if (actionName === "edit") receipt = "تغییرات درس ذخیره شد.";
                     renderTodayBoxes();
+                    if (timersList[idx]?.submitted) await refreshHistory();
                     return true;
                 } catch (err) {
                     alert(err.message || "خطا در عملیات زمان‌سنج.");
@@ -3406,14 +3420,15 @@ const initStudentApp = async () => {
 
             renderTodayBoxes();
 
-            // Load delivered study report history & render in glassmorphic rail
-            try {
-                const repRes = await fetch(`/api/consultations/study-reports/?_t=${Date.now()}`, { credentials: "same-origin", cache: "no-store" });
-                const reports = await safeParseJson(repRes);
-                renderPastReportsRail(reports.results || []);
-            } catch (err) {
-                console.error("Error loading past study reports:", err);
+            async function refreshHistory() {
+                try {
+                    const res = await fetch(`/api/consultations/study-reports/?_t=${Date.now()}`, {cache: "no-store"});
+                    if (res.ok) renderPastReportsRail((await res.json()).results || []);
+                } catch (err) {
+                    console.error("Error loading past study reports:", err);
+                }
             }
+            await refreshHistory();
         } catch (error) {
             week.textContent = error.message || "برنامه دریافت نشد.";
         }
@@ -3467,6 +3482,7 @@ const initStudentApp = async () => {
                     });
                     if (!res.ok) throw new Error(res.data.detail || "خطا در حذف گزارش");
 
+                    if (x.timer_id) await loadStudyPlan();
                     allReports = allReports.filter(r => r.id !== x.id);
                     renderPastReportsRail(allReports);
                     if (modal && modal.style.display === "flex" && modalBody) {
@@ -3516,7 +3532,7 @@ const initStudentApp = async () => {
 
             const status = document.createElement("div");
             status.className = "student-glass-card__status";
-            status.innerHTML = `<span class="student-glass-card__status-dot"></span> <span>تحویل‌شده به مشاور (نهایی)</span>`;
+            status.innerHTML = `<span class="student-glass-card__status-dot"></span> <span>ارسال‌شده به مشاور</span>`;
             card.append(status);
 
             return card;
@@ -3528,7 +3544,7 @@ const initStudentApp = async () => {
             empty.style.textAlign = "center";
             empty.style.color = "#64748b";
             empty.style.width = "100%";
-            empty.textContent = "هنوز گزارش مطالعه‌ای در سامانه نهایی نشده است. گزارش‌های ثبت‌شده هر شب ساعت ۱۲ به این بخش منتقل می‌شوند.";
+            empty.textContent = "هنوز گزارش مطالعه‌ای در سامانه نهایی نشده است. پس از ارسال، گزارش‌ها در این بخش نمایش داده می‌شوند.";
             rail.append(empty);
             return;
         }
@@ -3582,7 +3598,7 @@ const initStudentApp = async () => {
         if (!target) return;
 
         try {
-            const response = await fetch("/api/consultations/study-feedbacks/", { credentials: "same-origin" });
+            const response = await fetch(`/api/consultations/study-feedbacks/?_t=${Date.now()}`, { credentials: "same-origin", cache: "no-store" });
             const data = await response.json();
             if (!response.ok) throw new Error(data.detail || "دریافت بازخوردها انجام نشد.");
 
@@ -3610,8 +3626,8 @@ const initStudentApp = async () => {
                 const meta = document.createElement("span");
                 meta.className = "student-feedback-meta";
                 const studyDateFa = toPersianDate(item.study_date);
-                const timeFa = toPersianTime(item.created_at);
-                meta.textContent = `مربوط به گزارش مطالعهٔ ${studyDateFa}${timeFa ? ` · ساعت ${timeFa}` : ""}`;
+                const timeFa = toPersianTime(item.created_iso || item.created_at);
+                meta.textContent = `${[item.subject, item.topic].filter(Boolean).join(" · ") || "بازخورد روزانه"} · ${studyDateFa}${timeFa ? ` · ساعت ${timeFa}` : ""}`;
 
                 header.append(author, meta);
 
@@ -3619,7 +3635,24 @@ const initStudentApp = async () => {
                 body.className = "student-feedback-text";
                 body.textContent = item.feedback_text;
 
-                card.append(header, body);
+                card.append(header);
+                if (item.report_id) {
+                    const summary = document.createElement("div");
+                    summary.className = "lesson-assignment";
+                    summary.textContent = [
+                        `${faDigit(item.minutes)} دقیقه مطالعه · ${faDigit(item.test_count)} تست`,
+                        item.notes,
+                    ].filter(Boolean).join("\n");
+                    card.append(summary);
+                }
+                card.append(body);
+                if (item.voice_url) {
+                    const audio = document.createElement("audio");
+                    audio.controls = true;
+                    audio.preload = "none";
+                    audio.src = item.voice_url;
+                    card.append(audio);
+                }
                 target.append(card);
             });
         } catch (error) {

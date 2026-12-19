@@ -1,3 +1,4 @@
+from html import escape
 import json
 import logging
 import os
@@ -119,12 +120,13 @@ def format_daily_study_report_html(student: User, study_date, reports_list) -> s
     grade_labels = dict(User.GRADE_CHOICES)
     major_labels = dict(User.MAJOR_CHOICES)
 
-    student_name = student.full_name or "دانش‌آموز"
+    student_name = escape(student.full_name or "دانش‌آموز")
     student_phone = student.phone or "—"
     grade_str = grade_labels.get(student.grade, "ثبت نشده")
     major_str = major_labels.get(student.major, "ثبت نشده")
 
     total_minutes = sum(r.minutes for r in reports_list)
+    total_tests = sum(r.test_count for r in reports_list)
     total_hours = total_minutes // 60
     rem_mins = total_minutes % 60
 
@@ -138,15 +140,16 @@ def format_daily_study_report_html(student: User, study_date, reports_list) -> s
         "",
         f"⏱ <b>مجموع ساعت مطالعه:</b> {total_hours} ساعت و {rem_mins} دقیقه (<b>{total_minutes} دقیقه</b>)",
         "",
+        f"<b>مجموع تست‌های انجام‌شده:</b> {total_tests}",
         "📚 <b>ریز دروس مطالعه‌شده:</b>",
     ]
 
     for idx, r in enumerate(reports_list, 1):
-        subj = r.subject or "درس"
+        subj = escape(r.subject or "درس")
         manual_tag = " <i>(اصلاح دستی)</i>" if r.manual_edits > 0 else ""
-        lines.append(f"{idx}. ▫️ <b>{subj}</b>: {r.minutes} دقیقه{manual_tag}")
+        lines.append(f"{idx}. ▫️ <b>{subj}</b>: {r.minutes} دقیقه · {r.test_count} تست{manual_tag}")
         if r.notes:
-            escaped_notes = r.notes.replace("<", "&lt;").replace(">", "&gt;").replace("&", "&amp;")
+            escaped_notes = escape(r.notes)
             lines.append(f"   📝 یادداشت: <i>{escaped_notes}</i>")
 
     lines.extend([

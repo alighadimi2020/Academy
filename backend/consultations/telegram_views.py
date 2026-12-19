@@ -7,7 +7,7 @@ from django.views.decorators.http import require_GET, require_POST
 from zoneinfo import ZoneInfo
 from django.utils import timezone
 from .models import ConsultantProfile
-from .study_models import StudyReportFeedback
+from .study_models import StudyReport, StudyReportFeedback
 from .telegram_service import get_bot_username, process_telegram_update, send_telegram_message
 
 TEHRAN = ZoneInfo("Asia/Tehran")
@@ -139,6 +139,16 @@ def study_feedbacks_list(request):
         except ValueError:
             return JsonResponse({"detail": "فرمت تاریخ نامعتبر است (YYYY-MM-DD)."}, status=400)
 
+        report = None
+        report_id = request.POST.get("report_id")
+        if report_id:
+            if not report_id.isdecimal() or len(report_id) > 18:
+                return JsonResponse({"detail": "شناسه گزارش نامعتبر است."}, status=400)
+            report = StudyReport.objects.filter(pk=report_id, student=student, consultant=request.user,
+                                                study_date=study_date).first()
+            if not report:
+                return JsonResponse({"detail": "گزارش در دسترس نیست."}, status=404)
+
         # Validate voice file if present
         voice_duration = 0
         if voice_file:
@@ -157,6 +167,7 @@ def study_feedbacks_list(request):
             return JsonResponse({"detail": "متن یا فایل صوتی بازخورد الزامی است."}, status=400)
 
         feedback = StudyReportFeedback.objects.create(
+            report=report,
             student=student,
             consultant=request.user,
             study_date=study_date,
@@ -175,9 +186,9 @@ def study_feedbacks_list(request):
 
     # GET handling
     if request.user.role == "student":
-        feedbacks = StudyReportFeedback.objects.filter(student=request.user).select_related("consultant")[:50]
+        feedbacks = StudyReportFeedback.objects.filter(student=request.user).select_related("consultant", "student", "report")[:200]
     elif request.user.role == "consultant":
-        feedbacks = StudyReportFeedback.objects.filter(consultant=request.user).select_related("student")
+        feedbacks = StudyReportFeedback.objects.filter(consultant=request.user).select_related("student", "consultant", "report")
         student_id = request.GET.get("student")
         if student_id and student_id.isdigit():
             feedbacks = feedbacks.filter(student_id=int(student_id))
@@ -189,6 +200,13 @@ def study_feedbacks_list(request):
     for f in feedbacks:
         results.append({
             "id": f.id,
+            "report_id": f.report_id,
+            "created_iso": f.created_at.isoformat(),
+            "minutes": f.report.minutes if f.report_id else None,
+            "test_count": f.report.test_count if f.report_id else None,
+            "notes": f.report.notes if f.report_id else "",
+            "subject": f.report.subject if f.report_id else "",
+            "topic": f.report.topic if f.report_id else "",
             "student_id": f.student_id,
             "student_name": f.student.full_name or "دانش‌آموز",
             "consultant_id": f.consultant_id,

@@ -5712,3 +5712,31 @@ body.payeh-sidebar-locked {
 
 
 
+
+/* Consistent lesson colours in today's boxes and both weekly views. */
+[data-lesson="mint"] { --paper:#e3f7ec; --accent:#198754; }
+[data-lesson="blue"] { --paper:#e4efff; --accent:#3475d1; }
+[data-lesson="peach"] { --paper:#ffeadc; --accent:#d66522; }
+[data-lesson="lavender"] { --paper:#efe7ff; --accent:#8352ca; }
+[data-lesson="rose"] { --paper:#ffe5ee; --accent:#cb4674; }
+[data-lesson="yellow"] { --paper:#fff4c9; --accent:#ba850d; }
+.study-box-card[data-lesson], .study-session[data-lesson], .payeh-consultant-session-row[data-lesson] {
+    border-inline-start:5px solid var(--accent);
+    background:var(--paper);
+    overflow-wrap:anywhere;
+}
+.study-box-card[data-lesson] { background:linear-gradient(var(--paper),white 340px); }
+.lesson-note, .lesson-assignment, .study-session__instructions, .student-feedback-text {
+    white-space:pre-wrap; line-height:1.9; overflow-wrap:anywhere; color:#30445a;
+}
+.lesson-note { font-size:12px; }
+.lesson-assignment { padding:10px 12px; background:#ffffffcb; border-radius:12px; font-size:13px; font-weight:650; }
+.lesson-fields { display:grid; width:100%; gap:10px; font-size:13px; font-weight:700; color:#234436; }
+.lesson-fields label { display:grid; gap:6px; min-width:0; }
+.lesson-fields label:first-child, .lesson-fields .lesson-count { grid-template-columns:1fr 100px; align-items:center; }
+.lesson-fields input { padding:8px; width:100%; border:1px solid #b8cec3; border-radius:10px; font:inherit; text-align:center; box-sizing:border-box; }
+.lesson-fields textarea { background:#fff; min-height:82px; font-size:14px; }
+.study-today-actions .send-day { background:#164f82; }
+.report-receipt { padding:12px; border-radius:12px; background:#e2f6e9; color:#135632; }
+#student-feedbacks-section { scroll-margin-top:100px; }
+.student-feedback-card audio { max-width:100%; }

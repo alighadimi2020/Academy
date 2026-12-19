@@ -77,6 +77,66 @@ class StudyTimerAndReportsTests(TestCase):
         client.force_login(self.student_user)
         self.assertEqual(client.get(url).json()["results"][-1]["sender_id"], self.consultant_user.pk)
 
+    def test_daily_submission_and_feedback_are_per_timer(self):
+        today = _tehran_today()
+        base = "/api/consultations/"
+        self.client.force_login(self.consultant_user)
+        for color in ("blue", "rose"):
+            response = self.client.post(base + "study-sessions/create/", {
+                "student_id": self.student_user.pk, "weekday": (today.weekday() + 2) % 7,
+                "subject": "ریاضی", "mode": "written", "instructions": "تمرین صفحه ۱۲",
+                "test_count": 35, "planned_minutes": 90, "color": color,
+            }, content_type="application/json")
+            self.assertEqual(response.status_code, 201)
+        self.client.force_login(self.student_user)
+        boxes = self.client.get(base + "study-timers/today/").json()["results"]
+        self.assertCountEqual([t["color"] for t in boxes], ["blue", "rose"])
+        self.assertTrue(all(t["planned_tests"] == 35 and not t["test_count"] for t in boxes))
+        self.assertEqual(boxes[0]["instructions"], "تمرین صفحه ۱۲")
+        StudyTimer.objects.filter(student=self.student_user).update(elapsed_seconds=2400)
+        entries = [{"id": t["id"], "test_count": i + 12, "notes": f"تمرین {i}"} for i, t in enumerate(boxes)]
+        for _ in range(2):
+            res = self.client.post(base + "study-reports/submit/", {"entries": entries}, content_type="application/json")
+            self.assertEqual(res.status_code, 200)
+        stats = self.client.get(base + "ranking/?metric=tests").json()["my_stats"]
+        self.assertEqual((stats["score"], stats["total_hours"]), (25, 1.33))
+        self.client.force_login(self.consultant_user)
+        reports = self.client.get(base + "study-reports/").json()["results"]
+        self.assertEqual(len(reports), 2)
+        self.assertEqual(sum(r["test_count"] for r in reports), 25)
+        reply = {"report_id": reports[0]["id"], "student_id": self.student_user.pk,
+                 "study_date": today.isoformat(), "feedback_text": "سؤال سوم را مرور کن"}
+        endpoint = base + "study-feedbacks/"
+        self.assertEqual(self.client.post(endpoint, dict(reply, study_date="2025-01-01")).status_code, 404)
+        self.assertEqual(self.client.post(endpoint, reply).status_code, 200)
+        rows = self.client.get(base + "study-reports/").json()["results"]
+        self.assertEqual([len(r["feedbacks"]) for r in rows], [1, 0])
+        self.client.force_login(self.other_consultant_user)
+        self.assertEqual(self.client.post(endpoint, reply).status_code, 403)
+        self.client.force_login(self.student_user)
+        self.assertEqual(self.client.get(endpoint).json()["results"][0]["report_id"], reply["report_id"])
+        StudyTimer.objects.update(study_date=today - timedelta(days=1))
+        self.assertEqual(deliver_pending_daily_reports(), 2)
+        self.assertEqual(deliver_pending_daily_reports(), 0)
+        self.assertEqual(StudyReport.objects.count(), 2)
+        self.assertEqual(StudyReport.objects.get(pk=reply["report_id"]).feedbacks.count(), 1)
+
+    def test_submit_rejects_foreign_box_and_preserves_free_work(self):
+        self.client.force_login(self.student_user)
+        base = "/api/consultations/"
+        result = self.client.post(base + "study-timers/create-box/", {
+            "subject": "فیزیک", "notes": "تمرین ۴", "test_count": 15, "minutes": 45,
+        }, content_type="application/json").json()
+        self.assertEqual((result["test_count"], result["notes"]), (15, "تمرین ۴"))
+        self.assertEqual(result["elapsed_seconds"], 2700)
+        stranger = User.objects.create_user(phone="09123456009", role="student")
+        foreign = StudyTimer.objects.create(student=stranger, study_date=_tehran_today())
+        entries = [{"id": pk, "test_count": 20, "notes": ""} for pk in (result["id"], foreign.pk)]
+        response = self.client.post(base + "study-reports/submit/", {"entries": entries}, content_type="application/json")
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(StudyReport.objects.exists())
+        self.assertEqual(StudyTimer.objects.get(pk=result["id"]).test_count, 15)
+
     def test_multi_box_and_30_limit(self):
         self.client.force_login(self.student_user)
         # Create boxes up to 30
