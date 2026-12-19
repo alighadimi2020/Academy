@@ -6,13 +6,13 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 
 from django.conf import settings
 from django.core.files.base import ContentFile
-from django.http import FileResponse
+from urllib.parse import quote
+from django.http import FileResponse, HttpResponse, JsonResponse
 from datetime import datetime, time, timedelta, timezone as datetime_timezone
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
-from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_protect
 from django.views.decorators.http import require_GET, require_POST
@@ -754,6 +754,115 @@ def study_session_weeks(request):
         "latest_week_start": end_sat.isoformat(),
         "total_sessions": agg["total_count"] or 0
     })
+
+
+@require_GET
+def export_weekly_plan_pdf(request):
+    from django.db.models import Q
+    from .pdf_export import generate_weekly_plan_pdf
+    from .study_models import StudySession
+
+    if not request.user.is_authenticated or not request.user.is_active:
+        return error("وارد حساب کاربری شوید.", 401)
+
+    requested_student_id = request.GET.get("student")
+    consultant_name = ""
+
+    if request.user.role == "student":
+        if requested_student_id:
+            try:
+                if int(requested_student_id) != request.user.id:
+                    return error("دسترسی مشاهده برنامه دانش‌آموز دیگر را ندارید.", 403)
+            except (TypeError, ValueError):
+                return error("شناسه دانش‌آموز نامعتبر است.", 400)
+        target_student = request.user
+        base_qs = StudySession.objects.filter(student=target_student)
+        assigned_req = (
+            ConsultationRequest.objects.filter(
+                student=target_student,
+                status=ConsultationRequest.Status.APPROVED,
+                assigned_consultant__isnull=False,
+            )
+            .select_related("assigned_consultant__user")
+            .order_by("-id")
+            .first()
+        )
+        if assigned_req and assigned_req.assigned_consultant and assigned_req.assigned_consultant.user:
+            consultant_name = (
+                assigned_req.assigned_consultant.user.full_name
+                or assigned_req.assigned_consultant.user.phone
+            )
+    elif request.user.role == "consultant" or request.user.role in MANAGER_ROLES:
+        if not requested_student_id:
+            return error("شناسه دانش‌آموز الزامی است.", 400)
+        try:
+            student_pk = int(requested_student_id)
+        except (TypeError, ValueError):
+            return error("شناسه دانش‌آموز نامعتبر است.", 400)
+        target_student = User.objects.filter(pk=student_pk, role="student").first()
+        if not target_student:
+            return error("دانش‌آموز یافت نشد.", 404)
+
+        if request.user.role == "consultant":
+            is_assigned = ConsultationRequest.objects.filter(
+                student=target_student,
+                assigned_consultant__user=request.user,
+                status=ConsultationRequest.Status.APPROVED,
+            ).exists()
+            has_sessions = StudySession.objects.filter(
+                student=target_student, consultant=request.user
+            ).exists()
+            if not is_assigned and not has_sessions:
+                return error("این دانش‌آموز به شما تخصیص داده نشده است.", 403)
+            base_qs = StudySession.objects.filter(student=target_student, consultant=request.user)
+            consultant_name = request.user.full_name or request.user.phone
+        else:
+            base_qs = StudySession.objects.filter(student=target_student)
+    else:
+        return error("دسترسی خروجی PDF برنامه را ندارید.", 403)
+
+    today = _tehran_today()
+    this_saturday = today - timedelta(days=(today.weekday() + 2) % 7)
+    ws_str = (request.GET.get("week_start") or "").strip()
+    if ws_str:
+        try:
+            ws_date = datetime.strptime(ws_str, "%Y-%m-%d").date()
+            ws_date = ws_date - timedelta(days=(ws_date.weekday() + 2) % 7)
+        except (ValueError, TypeError):
+            return error("تاریخ شروع هفته نامعتبر است.", 400)
+    else:
+        ws_date = this_saturday
+
+    if ws_date == this_saturday:
+        rows_qs = base_qs.filter(Q(week_start_date=ws_date) | Q(week_start_date__isnull=True))
+    else:
+        rows_qs = base_qs.filter(week_start_date=ws_date)
+
+    sessions_list = list(rows_qs.select_related("consultant").order_by("weekday", "start_time", "id"))
+    if not consultant_name and sessions_list:
+        first_c = getattr(sessions_list[0], "consultant", None)
+        if first_c:
+            consultant_name = first_c.full_name or first_c.phone
+
+    pdf_bytes = generate_weekly_plan_pdf(
+        student=target_student,
+        consultant_name=consultant_name,
+        week_start=ws_date,
+        sessions=sessions_list,
+    )
+
+    ascii_filename = f"weekly-plan-{target_student.id}-{ws_date.isoformat()}.pdf"
+    student_slug = (target_student.full_name or f"student-{target_student.id}").strip().replace(" ", "-")
+    utf8_filename = quote(f"برنامه-هفتگی-{student_slug}-{ws_date.isoformat()}.pdf")
+
+    response = HttpResponse(pdf_bytes, content_type="application/pdf")
+    response["Content-Disposition"] = (
+        f'attachment; filename="{ascii_filename}"; filename*=UTF-8\'\'{utf8_filename}'
+    )
+    response["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0, private"
+    response["Pragma"] = "no-cache"
+    response["Expires"] = "0"
+    return response
 
 
 @require_POST

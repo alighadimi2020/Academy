@@ -3507,186 +3507,85 @@ body.payeh-sidebar-locked {
 }
 
 
-/* --------------------------------------------------------------------------
-   4. 3D Glassmorphic Quote / Speech Bubble Report Cards
-   Inspired by: Quote Text Bubble Sign Glassmorphism 3D Render
-   -------------------------------------------------------------------------- */
+/* Lesson reports */
 .consultant-study-reports-grid {
-    display: flex;
-    flex-direction: column;
-    gap: 18px;
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    gap: 16px;
 }
 
 .study-report-quote-card {
-    background: linear-gradient(145deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0.65) 100%);
-    backdrop-filter: blur(26px) saturate(190%);
-    -webkit-backdrop-filter: blur(26px) saturate(190%);
-    border: 1px solid rgba(255, 255, 255, 0.92);
-    border-radius: 24px;
-    padding: 22px 26px;
-    box-shadow: 0 12px 32px -8px rgba(15, 23, 42, 0.06), inset 0 1.5px 1px rgba(255, 255, 255, 0.98);
-    position: relative;
-    transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-    display: flex;
-    flex-direction: column;
-    gap: 14px;
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    gap: 16px;
+    padding: clamp(15px, 3vw, 24px);
+    background: white;
+    border: 1px solid #dce4ef;
+    border-radius: 18px;
+    box-shadow: 0 3px 9px #20385308;
+    text-align: right;
+    overflow-wrap: anywhere;
+    container-type: inline-size;
 }
-
-.study-report-quote-card:hover {
-    transform: translateY(-3px);
-    box-shadow: 0 18px 42px -10px rgba(99, 102, 241, 0.12), inset 0 1.5px 1px rgba(255, 255, 255, 1);
-    border-color: rgba(99, 102, 241, 0.35);
-}
-
-.report-bubble-header {
+.lesson-report-head, .lesson-metric-line {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
     flex-wrap: wrap;
+    gap: 4px 10px;
 }
-
-.report-subject-group {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-
-.report-subject-badge {
+.lesson-report-head time { font-size: 12px; color: #596a80; }
+.lesson-result {
     display: inline-flex;
     align-items: center;
     gap: 7px;
-    padding: 5px 14px;
-    border-radius: 12px;
-    font-size: 0.92rem;
+    font-size: 12px;
     font-weight: 800;
+    line-height: 1.8;
+    padding: 3px 11px;
+    border-radius: 30px;
+    color: #45566d;
+    background: #edf1f7;
 }
-
-/* Subject pastel glass variations */
-.report-subject-badge--chemistry {
-    background: rgba(245, 158, 11, 0.12);
-    color: #b45309;
-    border: 1px solid rgba(245, 158, 11, 0.28);
+.lesson-result::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+[data-state="short"] .lesson-result { background: #ffebe6; color: #ad3518; }
+[data-state="met"] .lesson-result { background: #def7eb; color: #08714c; }
+.lesson-report-title h4 { margin: 0; color: #142640; font-size: 17px; line-height: 1.65; }
+.lesson-report-title p { margin: 3px 0 0; color: #526179; font-size: 13px; line-height: 1.9; }
+.lesson-metrics { display: grid; gap: 14px; }
+.lesson-metric { min-width: 0; --tone: #b23b1f; --fill: #e36038; }
+.lesson-metric[data-met="true"] { --tone: #08714c; --fill: #149667; }
+.lesson-metric-line { color: #344660; font-size: 13px; font-weight: 600; }
+.lesson-metric-line strong { font-weight: 800; color: #132440; }
+.lesson-target { font-weight: 500; color: #526179; }
+.lesson-progress {
+    appearance: none;
+    border: 0;
+    width: 100%;
+    height: 7px;
+    display: block;
+    border-radius: 8px;
+    overflow: hidden;
+    background: #e9eef5;
+    margin: 7px 0 4px;
+    direction: rtl;
 }
-
-.report-subject-badge--biology {
-    background: rgba(16, 185, 129, 0.12);
-    color: #065f46;
-    border: 1px solid rgba(16, 185, 129, 0.28);
+.lesson-progress::-webkit-progress-bar { background: #e9eef5; }
+.lesson-progress::-webkit-progress-value { background: var(--fill); }
+.lesson-progress::-moz-progress-bar { background: var(--fill); }
+.lesson-metric small { color: var(--tone); font-size: 12px; font-weight: 600; }
+.lesson-report-task, .lesson-report-note { line-height: 1.85; font-size: 13px; color: #243752; }
+.lesson-report-task strong, .lesson-report-note strong { font-size: 12px; color: #53647b; }
+.lesson-report-task p, .lesson-report-note p { margin: 2px 0 0; white-space: pre-wrap; }
+.lesson-report-note { border-inline-start: 3px solid #86a5cd; padding: 8px 12px; background: #f2f6fc; border-radius: 8px; }
+@container (min-width: 550px) {
+    .lesson-metrics { grid-template-columns: 1fr 1fr; gap: 28px; }
 }
-
-.report-subject-badge--math {
-    background: rgba(14, 165, 233, 0.12);
-    color: #0369a1;
-    border: 1px solid rgba(14, 165, 233, 0.28);
+@container (max-width: 430px) {
+    .study-report-quote-card .consultant-report-reply-toggle-btn { width: 100%; justify-content: center; }
+    .consultant-report-reply-form-actions > div { flex-wrap: wrap; }
+    .consultant-report-reply-form-actions button { min-height: 42px; }
 }
-
-.report-subject-badge--physics {
-    background: rgba(139, 92, 246, 0.12);
-    color: #6d28d9;
-    border: 1px solid rgba(139, 92, 246, 0.28);
-}
-
-.report-subject-badge--general {
-    background: rgba(99, 102, 241, 0.12);
-    color: #4338ca;
-    border: 1px solid rgba(99, 102, 241, 0.28);
-}
-
-.report-duration-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 12px;
-    border-radius: 10px;
-    background: rgba(241, 245, 249, 0.85);
-    border: 1px solid rgba(226, 232, 240, 0.8);
-    color: #334155;
-    font-size: 0.84rem;
-    font-weight: 700;
-}
-
-.report-header-meta {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-}
-
-.report-date-chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 12px;
-    border-radius: 10px;
-    background: rgba(255, 255, 255, 0.9);
-    border: 1px solid rgba(226, 232, 240, 0.85);
-    color: #0f172a;
-    font-size: 0.82rem;
-    font-weight: 800;
-    box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
-}
-
-.report-midnight-tag {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
-    padding: 4px 10px;
-    border-radius: 9999px;
-    background: rgba(16, 185, 129, 0.1);
-    color: #065f46;
-    font-size: 0.74rem;
-    font-weight: 700;
-    border: 1px solid rgba(16, 185, 129, 0.25);
-}
-
-/* Quote Bubble body */
-.report-quote-bubble {
-    background: rgba(255, 255, 255, 0.85);
-    border: 1px solid rgba(226, 232, 240, 0.85);
-    border-radius: 18px;
-    padding: 14px 18px;
-    position: relative;
-    box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.02);
-    display: flex;
-    align-items: flex-start;
-    gap: 12px;
-}
-
-.report-quote-icon {
-    width: 32px;
-    height: 32px;
-    border-radius: 10px;
-    background: linear-gradient(135deg, rgba(99, 102, 241, 0.15) 0%, rgba(168, 85, 247, 0.15) 100%);
-    color: #6366f1;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 1.2rem;
-    font-family: Georgia, serif;
-    font-weight: 900;
-    flex-shrink: 0;
-    border: 1px solid rgba(99, 102, 241, 0.2);
-}
-
-.report-quote-content {
-    flex: 1;
-}
-
-.report-quote-text {
-    margin: 0;
-    font-size: 0.92rem;
-    color: #1e293b;
-    line-height: 1.7;
-    font-weight: 500;
-}
-
-.report-quote-empty {
-    margin: 0;
-    font-size: 0.85rem;
-    color: #94a3b8;
-    font-style: italic;
-}
-
 
 /* --------------------------------------------------------------------------
    5. Mobile Responsiveness for 3D Glassmorphism
@@ -3748,16 +3647,7 @@ body.payeh-sidebar-locked {
         width: 100%;
     }
 
-    .report-bubble-header {
-        flex-direction: column;
-        align-items: flex-start;
-        gap: 10px;
-    }
 
-    .report-header-meta {
-        width: 100%;
-        justify-content: space-between;
-    }
 }
 
 /* ========================================================
@@ -3897,15 +3787,14 @@ body.payeh-sidebar-locked {
 
 /* Consultant Feedback Form Box on Student Study Reports */
 .consultant-report-reply-box {
-    margin-top: 14px;
-    padding-top: 14px;
-    border-top: 1px dashed #E2E8F0;
+    min-width: 0;
     display: flex;
     flex-direction: column;
     gap: 10px;
 }
 
 .consultant-report-reply-toggle-btn {
+    min-height: 42px;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -3996,7 +3885,7 @@ body.payeh-sidebar-locked {
 
 
 
-.daily-report-tools, .report-subject-group, .consultant-report-reply-form-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.daily-report-tools, .consultant-report-reply-form-actions { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
 .daily-report-tools { margin:14px 0 22px; font-size:13px; }
 .daily-report-tools input, #planner-instructions-input { font:inherit; padding:12px; border:1px solid #cbd5e1; background:white; border-radius:12px; box-sizing:border-box; max-width:100%; }
 #planner-instructions-input { width:100%; resize:vertical; line-height:1.8; }
@@ -4004,11 +3893,35 @@ body.payeh-sidebar-locked {
 .daily-report-group { display:grid; grid-template-columns:minmax(0,1fr); gap:14px; border-radius:20px; padding:16px; background:#eff6ff; }
 .daily-report-group h3, .daily-report-group > p { margin:0; color:#173d66; }
 .daily-report-group > p { font-size:13px; }
-.report-assignment { background:#edf5ff; padding:10px; border-radius:10px; color:#23486c; font-size:13px; line-height:1.9; margin-bottom:8px; }
-.report-assignment, .report-quote-text { white-space:pre-wrap; overflow-wrap:anywhere; }
-.study-report-quote-card .report-subject-badge { white-space:normal; overflow-wrap:anywhere; }
 @media(max-width:620px) {
     .daily-report-group { padding:10px; }
     .daily-report-group .study-report-quote-card { padding:14px; }
-    .daily-report-group .report-bubble-header { align-items:start; flex-direction:column; }
+}
+
+.week-pdf-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 9px 15px;
+    border-radius: 11px;
+    border: 1px solid #0b3dff;
+    background: #0b3dff;
+    color: #ffffff;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+    white-space: nowrap;
+    box-shadow: 0 4px 12px rgba(11, 61, 255, 0.18);
+    transition: background-color 0.18s ease, transform 0.18s ease;
+}
+
+.week-pdf-btn:hover:not(:disabled) {
+    background: #0834d6;
+    transform: translateY(-1px);
+}
+
+.week-pdf-btn:disabled {
+    opacity: 0.65;
+    cursor: wait;
 }

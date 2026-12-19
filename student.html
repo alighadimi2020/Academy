@@ -8,7 +8,7 @@
     <title>پنل دانش‌آموز | آکادمی پایه</title>
 
     <link rel="stylesheet" href="css/fonts.css?v=20261019_3">
-    <link rel="stylesheet" href="css/student.css?v=20261219_2">
+    <link rel="stylesheet" href="css/student.css?v=20261219_5">
     <link rel="stylesheet" href="css/gatekeeper.css?v=20261023_1">
 </head>
 
@@ -524,7 +524,16 @@
                 </section>
 
                 <section class="payeh-student__card study-week-panel" id="student-week-plan">
-                    <div class="payeh-student__card-header"><div><span>برنامه تنظیمی مشاور برای ایام هفته</span><h3>برنامه زمانی هفتگی</h3></div><span class="study-plan-badge study-plan-badge--week">هفته جاری</span></div>
+                    <div class="payeh-student__card-header">
+                        <div><span>برنامه تنظیمی مشاور برای ایام هفته</span><h3>برنامه زمانی هفتگی</h3></div>
+                        <div class="study-week-header-actions">
+                            <button type="button" class="study-pdf-export-btn" id="student-week-pdf-btn" title="دانلود خروجی PDF رنگی برنامه هفتگی">
+                                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                                <span>خروجی PDF برنامه</span>
+                            </button>
+                            <span class="study-plan-badge study-plan-badge--week">هفته جاری</span>
+                        </div>
+                    </div>
                     <div id="study-week" class="study-week" aria-live="polite"><p>در حال دریافت برنامه…</p></div>
                 </section>
 
@@ -761,6 +770,10 @@
                                         <span>هدف تست:</span>
                                         <strong id="consultant-plan-total-tests">—</strong>
                                     </div>
+                                    <button type="button" class="study-pdf-export-btn study-pdf-export-btn--banner" id="student-consultant-week-pdf-btn" title="دانلود فایل PDF رنگی برنامه هفتگی">
+                                        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                                        <span>دانلود PDF برنامه</span>
+                                    </button>
                                 </div>
                             </div>
 
@@ -1399,7 +1412,9 @@
 
 <script src="js/curriculum-data.js?v=20261022_7"></script>
 <script src="js/password-toggle.js?v=20261208_1"></script>
-<script src="js/student.js?v=20261219_2"></script>
+<script src="js/study-progress.js?v=20261219_5"></script>
+<script src="js/planner-pdf.js?v=20261219_5"></script>
+<script src="js/student.js?v=20261219_5"></script>
 
 </body>
 </html>

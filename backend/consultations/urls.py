@@ -6,6 +6,7 @@ from . import registration_views
 urlpatterns = [
     path("study-sessions/", views.study_sessions, name="study-sessions"),
     path("study-sessions/weeks/", views.study_session_weeks, name="study-session-weeks"),
+    path("study-sessions/export-pdf/", views.export_weekly_plan_pdf, name="study-sessions-export-pdf"),
     path("study-sessions/create/", views.study_sessions_create, name="study-sessions-create"),
     path("study-sessions/<int:session_id>/delete/", views.study_sessions_delete, name="study-sessions-delete"),
     path("study-sessions/<int:session_id>/update/", views.study_sessions_update, name="study-sessions-update"),

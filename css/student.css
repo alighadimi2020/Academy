@@ -5740,3 +5740,51 @@ body.payeh-sidebar-locked {
 .report-receipt { padding:12px; border-radius:12px; background:#e2f6e9; color:#135632; }
 #student-feedbacks-section { scroll-margin-top:100px; }
 .student-feedback-card audio { max-width:100%; }
+
+.student-glass-card__status[data-state="short"] { color: #ad3518; }
+.student-glass-card__status[data-state="unplanned"] { color: #526179; }
+
+.study-week-header-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.study-pdf-export-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 8px 14px;
+    border-radius: 11px;
+    border: 1px solid #bfdbfe;
+    background: #eff6ff;
+    color: #0b3dff;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 800;
+    cursor: pointer;
+    transition: background-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.study-pdf-export-btn:hover:not(:disabled) {
+    background: #dbeafe;
+    transform: translateY(-1px);
+    box-shadow: 0 4px 12px rgba(11, 61, 255, 0.14);
+}
+
+.study-pdf-export-btn:disabled {
+    opacity: 0.65;
+    cursor: wait;
+}
+
+.study-pdf-export-btn--banner {
+    background: #0b3dff;
+    border-color: #0b3dff;
+    color: #ffffff;
+}
+
+.study-pdf-export-btn--banner:hover:not(:disabled) {
+    background: #0834d6;
+    color: #ffffff;
+}

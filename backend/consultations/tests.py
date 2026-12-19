@@ -354,3 +354,123 @@ class ManagerAssignmentFlowTests(TestCase):
         self.assertEqual(client.get(chat_url).status_code, 403)
         client.force_login(other)
         self.assertEqual(client.get('/api/consultations/requests/').json()['results'][0]['student_id'], student.pk)
+
+
+class WeeklyPlanPdfExportTests(TestCase):
+    def setUp(self):
+        self.client = Client()
+        self.consultant = User.objects.create_user(
+            phone="09123330001", password="pass", role="consultant", full_name="مشاور رادمهر"
+        )
+        self.consultant_profile, _ = ConsultantProfile.objects.get_or_create(user=self.consultant)
+        self.other_consultant = User.objects.create_user(
+            phone="09123330002", password="pass", role="consultant", full_name="مشاور دیگر"
+        )
+        ConsultantProfile.objects.get_or_create(user=self.other_consultant)
+        self.student = User.objects.create_user(
+            phone="09353330001",
+            password="pass",
+            role="student",
+            full_name="سارا محمدی",
+            grade="12",
+            major="experimental",
+        )
+        self.other_student = User.objects.create_user(
+            phone="09353330002",
+            password="pass",
+            role="student",
+            full_name="علی حسینی",
+        )
+        ConsultationRequest.objects.create(
+            student=self.student,
+            plan="vip",
+            status=ConsultationRequest.Status.APPROVED,
+            assigned_consultant=self.consultant_profile,
+        )
+
+        today = _tehran_today()
+        self.this_sat = today - timedelta(days=(today.weekday() + 2) % 7)
+        self.next_sat = self.this_sat + timedelta(days=7)
+
+        colors_list = ("mint", "blue", "peach", "lavender", "rose", "yellow")
+        for idx, color in enumerate(colors_list):
+            StudySession.objects.create(
+                student=self.student,
+                consultant=self.consultant,
+                weekday=idx,
+                planned_minutes=90 + idx * 15,
+                subject=f"زیست‌شناسی {idx + 1} · فصل مولکولی",
+                mode="test" if idx % 2 == 0 else "written",
+                test_count=30 + idx * 5,
+                instructions="مرور درس‌نامه و حل تمرین‌های ۳ تا ۸ صفحه ۴۲ کتاب درسی همراه با تست‌های نشان‌دار.",
+                color=color,
+                week_start_date=self.this_sat,
+            )
+
+        # Next week session to test week_start filtering
+        StudySession.objects.create(
+            student=self.student,
+            consultant=self.consultant,
+            weekday=6,
+            planned_minutes=150,
+            subject="فیزیک دوازدهم · نوسان و موج",
+            mode="study",
+            test_count=20,
+            instructions="فصل سوم بخش موج‌های مکانیکی",
+            color="blue",
+            week_start_date=self.next_sat,
+        )
+
+    def test_student_and_consultant_can_export_weekly_pdf_and_rbac_enforced(self):
+        url = "/api/consultations/study-sessions/export-pdf/"
+
+        # Unauthenticated rejected
+        self.assertEqual(self.client.get(url).status_code, 401)
+
+        # Student exports own current week PDF
+        self.client.force_login(self.student)
+        res_stu = self.client.get(url)
+        self.assertEqual(res_stu.status_code, 200)
+        self.assertEqual(res_stu["Content-Type"], "application/pdf")
+        self.assertIn("attachment;", res_stu["Content-Disposition"])
+        self.assertTrue(res_stu.content.startswith(b"%PDF-"))
+        self.assertGreater(len(res_stu.content), 5000)
+
+        # Student cannot request another student's PDF
+        res_idor_stu = self.client.get(f"{url}?student={self.other_student.id}")
+        self.assertEqual(res_idor_stu.status_code, 403)
+
+        # Assigned consultant exports student's PDF for current & next week
+        self.client.force_login(self.consultant)
+        res_con = self.client.get(f"{url}?student={self.student.id}&week_start={self.this_sat.isoformat()}")
+        self.assertEqual(res_con.status_code, 200)
+        self.assertEqual(res_con["Content-Type"], "application/pdf")
+        self.assertTrue(res_con.content.startswith(b"%PDF-"))
+
+        res_con_next = self.client.get(f"{url}?student={self.student.id}&week_start={self.next_sat.isoformat()}")
+        self.assertEqual(res_con_next.status_code, 200)
+        self.assertTrue(res_con_next.content.startswith(b"%PDF-"))
+
+        # Unrelated consultant is blocked
+        self.client.force_login(self.other_consultant)
+        self.assertEqual(self.client.get(f"{url}?student={self.student.id}").status_code, 403)
+
+    def test_dense_week_overflow_generates_multipage_pdf(self):
+        for i in range(10):
+            StudySession.objects.create(
+                student=self.student,
+                consultant=self.consultant,
+                weekday=0,
+                planned_minutes=60,
+                subject=f"آزمون و تمرین شیمی {i + 1}",
+                mode="test",
+                test_count=25,
+                instructions="خط اول توضیح تکلیف دانش‌آموز\nخط دوم مرور نکات مهم فصل",
+                color="lavender",
+                week_start_date=self.this_sat,
+            )
+        self.client.force_login(self.student)
+        res = self.client.get("/api/consultations/study-sessions/export-pdf/")
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.content.startswith(b"%PDF-"))
+        self.assertGreater(res.content.count(b"/Type /Page\n") + res.content.count(b"/Type /Page "), 1)

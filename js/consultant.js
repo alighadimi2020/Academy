@@ -1145,16 +1145,6 @@ const initConsultantApp = async () => {
         }
     }
 
-    function getSubjectCategory(subject) {
-        if (!subject) return "general";
-        const s = subject.toLocaleLowerCase("fa");
-        if (s.includes("شیمی")) return "chemistry";
-        if (s.includes("زیست")) return "biology";
-        if (s.includes("ریاضی") || s.includes("حسابان") || s.includes("هندسه") || s.includes("آمار")) return "math";
-        if (s.includes("فیزیک")) return "physics";
-        return "general";
-    }
-
     function renderStudentReportsView() {
         const target = document.getElementById("consultant-study-reports");
         if (!target) return;
@@ -1218,80 +1208,63 @@ const initConsultantApp = async () => {
         renderReportCards(target, filtered, loadStudyReports);
     }
 
+    function reportElement(tag, className, text) {
+        const el = document.createElement(tag);
+        el.className = className;
+        if (text !== undefined) el.textContent = text;
+        return el;
+    }
+
+    function reportMetric(title, metric, format) {
+        const row = reportElement("div", "lesson-metric");
+        const line = reportElement("div", "lesson-metric-line");
+        const value = reportElement("strong", "", format(metric.actual));
+        line.append(reportElement("span", "", title), value);
+        row.append(line);
+        if (metric.goal) {
+            value.append(reportElement("span", "lesson-target", ` از ${format(metric.goal)}`));
+            const bar = reportElement("progress", "lesson-progress");
+            bar.setAttribute("aria-label", title);
+            bar.max = metric.goal;
+            bar.value = Math.min(metric.actual, metric.goal);
+            row.dataset.met = String(!metric.remaining);
+            const detail = metric.remaining ? `${format(metric.remaining)} باقی‌مانده` : "هدف محقق شد";
+            row.append(bar, reportElement("small", "", detail));
+        }
+        return row;
+    }
+
     function renderReportCards(target, reports, reload) {
         reports.forEach(report => {
-            const card = document.createElement("article");
-            card.className = "study-report-quote-card";
-
-            const header = document.createElement("div");
-            header.className = "report-bubble-header";
-
-            const subjectGroup = document.createElement("div");
-            subjectGroup.className = "report-subject-group";
-
-            const cat = getSubjectCategory(report.subject);
-            const badge = document.createElement("span");
-            badge.className = `report-subject-badge report-subject-badge--${cat}`;
-            setIconLabel(badge, cat === "math" ? "math" : cat === "biology" ? "biology" : cat === "physics" ? "physics" : cat === "chemistry" ? "chemistry" : "book", report.subject);
-
-            const duration = document.createElement("span");
-            duration.className = "report-duration-chip";
-            const hrs = Math.floor(report.minutes / 60);
-            const mins = report.minutes % 60;
-            const durText = report.elapsed_seconds > 0 && report.elapsed_seconds < 60
-                ? `${numberFa(report.elapsed_seconds)} ثانیه` : hrs > 0 ? (mins > 0 ? `${numberFa(hrs)} ساعت و ${numberFa(mins)} دقیقه` : `${numberFa(hrs)} ساعت`) : `${numberFa(mins)} دقیقه`;
-            duration.innerHTML = `${getFormalSvgIcon("clock")} <span>${durText}</span>`;
-
-            const tests = document.createElement("span");
-            tests.className = "report-duration-chip";
-            tests.textContent = `${numberFa(report.test_count)} تست`;
-            subjectGroup.append(badge, duration, tests);
-
-            const metaRight = document.createElement("div");
-            metaRight.className = "report-header-meta";
-
-            const dateChip = document.createElement("span");
-            dateChip.className = "report-date-chip";
-            const jalaliFull = formatJalaliDisplay(report.study_date, "full");
-            dateChip.innerHTML = `${getFormalSvgIcon("calendar")} <span>${jalaliFull}</span>`;
-
-            metaRight.append(dateChip);
-            header.append(subjectGroup, metaRight);
-
-            // Quote bubble for Student's comment/notes
-            const quoteBubble = document.createElement("div");
-            quoteBubble.className = "report-quote-bubble";
-
-            const quoteIcon = document.createElement("div");
-            quoteIcon.className = "report-quote-icon";
-            quoteIcon.textContent = "“";
-
-            const quoteContent = document.createElement("div");
-            quoteContent.className = "report-quote-content";
-
-            if (report.planned_minutes || report.topic || report.instructions) {
-                const task = document.createElement("div");
-                task.className = "report-assignment";
-                task.textContent = [
-                    report.topic,
-                    report.planned_minutes ? `هدف مشاور · ${numberFa(report.planned_minutes)} دقیقه · ${numberFa(report.planned_tests)} تست` : "",
-                    report.instructions,
-                ].filter(Boolean).join("\n");
-                quoteContent.append(task);
+            const card = reportElement("article", "study-report-quote-card");
+            const progress = StudyProgress.assess(report);
+            card.dataset.state = progress.state;
+            const header = reportElement("header", "lesson-report-head");
+            const [subject, ...topics] = report.subject.split(" · ");
+            const date = reportElement("time", "", formatJalaliDisplay(report.study_date, "full"));
+            date.dateTime = report.study_date;
+            header.append(reportElement("span", "lesson-result", progress.label), date);
+            const heading = reportElement("div", "lesson-report-title");
+            heading.append(reportElement("h4", "", subject));
+            const details = [...topics, report.topic].map(t => t?.trim()).filter(t =>
+                t && t !== report.instructions?.trim() && t !== subject);
+            if (details.length) heading.append(reportElement("p", "", [...new Set(details)].join(" · ")));
+            const metrics = reportElement("div", "lesson-metrics");
+            metrics.append(
+                reportMetric("زمان مطالعه", progress.time, StudyProgress.duration),
+                reportMetric("تعداد تست", progress.tests, n => `${numberFa(n)} تست`)
+            );
+            card.append(header, heading, metrics);
+            if (report.instructions?.trim()) {
+                const task = reportElement("div", "lesson-report-task");
+                task.append(reportElement("strong", "", "تکلیف مشاور"), reportElement("p", "", report.instructions));
+                card.append(task);
             }
-            if (report.notes && report.notes.trim()) {
-                const noteText = document.createElement("p");
-                noteText.className = "report-quote-text";
-                noteText.textContent = report.notes;
-                quoteContent.append(noteText);
-            } else {
-                const emptyNote = document.createElement("p");
-                emptyNote.className = "report-quote-empty";
-                emptyNote.textContent = "مطالعه انجام شد بدون یادداشت اضافه";
-                quoteContent.append(emptyNote);
+            if (report.notes?.trim()) {
+                const note = reportElement("div", "lesson-report-note");
+                note.append(reportElement("strong", "", "یادداشت دانش‌آموز"), reportElement("p", "", report.notes));
+                card.append(note);
             }
-
-            quoteBubble.append(quoteIcon, quoteContent);
 
             const reportFeedbacks = report.feedbacks || [];
             const feedbackSection = document.createElement("div");
@@ -1403,11 +1376,12 @@ const initConsultantApp = async () => {
             const replyToggleBtn = document.createElement("button");
             replyToggleBtn.type = "button";
             replyToggleBtn.className = "consultant-report-reply-toggle-btn";
-            replyToggleBtn.innerHTML = `${getFormalSvgIcon("edit")} <span>${reportFeedbacks.length ? "ثبت بازخورد تکمیلی" : "ثبت بازخورد مشاور (متن یا ویس)"}</span>`;
+            replyToggleBtn.innerHTML = `${getFormalSvgIcon("edit")} <span>${reportFeedbacks.length ? "ثبت بازخورد تکمیلی" : "ثبت بازخورد"}</span>`;
 
             const replyForm = document.createElement("form");
             replyForm.className = "consultant-report-reply-form";
             replyForm.style.display = "none";
+            replyToggleBtn.setAttribute("aria-expanded", "false");
 
             const textarea = document.createElement("textarea");
             textarea.rows = 3;
@@ -1464,7 +1438,10 @@ const initConsultantApp = async () => {
             replyForm.append(textarea, actionsRow);
 
             replyToggleBtn.onclick = () => {
-                replyForm.style.display = (replyForm.style.display === "none") ? "flex" : "none";
+                const opening = replyForm.style.display === "none";
+                replyForm.style.display = opening ? "flex" : "none";
+                replyToggleBtn.setAttribute("aria-expanded", String(opening));
+                if (opening) textarea.focus();
             };
 
             replyForm.onsubmit = async (e) => {
@@ -1508,7 +1485,7 @@ const initConsultantApp = async () => {
             };
 
             feedbackSection.append(replyToggleBtn, replyForm);
-            card.append(header, quoteBubble, feedbackSection);
+            card.append(feedbackSection);
             target.append(card);
         });
     }
@@ -1875,7 +1852,7 @@ const initConsultantApp = async () => {
                 title.textContent = `${first.student_name} · ${formatJalaliDisplay(first.study_date, "full")}`;
                 const total = document.createElement("p");
                 const seconds = reports.reduce((n, r) => n + (r.elapsed_seconds ?? r.minutes * 60), 0);
-                const duration = [Math.floor(seconds / 60) && `${numberFa(Math.floor(seconds / 60))} دقیقه`, seconds % 60 && `${numberFa(seconds % 60)} ثانیه`].filter(Boolean).join(" و ") || "۰ دقیقه";
+                const duration = StudyProgress.duration(seconds);
                 const tests = reports.reduce((n, r) => n + r.test_count, 0);
                 total.textContent = `${numberFa(reports.length)} درس · ${duration} مطالعه · ${numberFa(tests)} تست`;
                 group.append(title, total);
@@ -2710,8 +2687,20 @@ const initConsultantApp = async () => {
         const archiveCloseBtn = document.getElementById("archiveModalCloseBtn");
         const archiveBackdrop = document.getElementById("dossierArchiveModalBackdrop");
         const copyBtn = document.getElementById("weekCopyBtn");
+        const pdfExportBtn = document.getElementById("weekExportPdfBtn");
         const weekStartHidden = document.getElementById("planner-week-start-hidden");
         if (!weekSelect) return;
+
+        pdfExportBtn?.addEventListener("click", () => {
+            if (!plannerPicker?.value) {
+                alert("لطفاً ابتدا یک دانش‌آموز را انتخاب کنید.");
+                return;
+            }
+            window.PayehPlannerPdf?.download(pdfExportBtn, {
+                studentId: plannerPicker.value,
+                weekStart: currentWeekStartIso,
+            });
+        });
 
         archiveBtn?.addEventListener("click", openArchiveModal);
         archiveCloseBtn?.addEventListener("click", closeArchiveModal);

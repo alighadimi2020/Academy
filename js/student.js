@@ -2275,6 +2275,18 @@ const initStudentApp = async () => {
         });
     };
 
+    const setupWeeklyPdfButtons = () => {
+        ["student-week-pdf-btn", "student-consultant-week-pdf-btn"].forEach((btnId) => {
+            const btn = document.getElementById(btnId);
+            if (!btn || btn.dataset.pdfBound === "1") return;
+            btn.dataset.pdfBound = "1";
+            btn.addEventListener("click", () => {
+                window.PayehPlannerPdf?.download(btn);
+            });
+        });
+    };
+    setupWeeklyPdfButtons();
+
     async function loadStudyPlan() {
         const week = document.getElementById("study-week"), box = document.getElementById("study-now"), dateLabel = document.getElementById("study-date");
         if (!week || !box) return;
@@ -2524,7 +2536,15 @@ const initStudentApp = async () => {
                     alert("تعداد تست باید عدد صحیح بین صفر و ۵۰۰۰ باشد.");
                     return;
                 }
-                if (!window.confirm("زمان‌سنج درس‌های انتخاب‌شده متوقف و گزارش برای مشاور ارسال شود؟")) return;
+                const incomplete = timers.filter(t => {
+                    const extra = t.running && t.clientSince ? Math.floor((Date.now() - t.clientSince) / 1000) : 0;
+                    const elapsed = t.elapsed_seconds + extra;
+                    return !t.delivered && (elapsed || Number(t.test_count) || t.notes?.trim()) &&
+                        StudyProgress.assess({...t, elapsed_seconds: elapsed}).state === "short";
+                });
+                const warning = incomplete.length
+                    ? `هدف زمان یا تست برای ${fa.format(incomplete.length)} درس محقق نشده و گزارش آن‌ها ناقص نمایش داده می‌شود.\n` : "";
+                if (!window.confirm(warning + "زمان‌سنج متوقف و گزارش برای مشاور ارسال شود؟")) return;
                 box.inert = true;
                 try {
                     const res = await secureFetch("/api/consultations/study-reports/submit/", {
@@ -3506,9 +3526,8 @@ const initStudentApp = async () => {
             const stats = document.createElement("div");
             stats.className = "student-glass-card__stats";
 
-            const h = Math.floor(x.minutes / 60);
-            const m = x.minutes % 60;
-            const timeStr = h > 0 ? `${fa.format(h)} ساعت و ${fa.format(m)} دقیقه` : `${fa.format(m)} دقیقه`;
+            const progress = StudyProgress.assess(x);
+            const timeStr = StudyProgress.duration(progress.time.actual);
 
             stats.innerHTML = `
                 <div class="student-glass-card__stat-item">
@@ -3517,7 +3536,7 @@ const initStudentApp = async () => {
                 </div>
                 <div class="student-glass-card__stat-item" style="align-items:flex-end;">
                     <span class="student-glass-card__stat-label">تست زده‌شده</span>
-                    <span class="student-glass-card__stat-val">${x.test_count > 0 ? `${fa.format(x.test_count)} تست` : "—"}</span>
+                    <span class="student-glass-card__stat-val">${fa.format(x.test_count)} تست</span>
                 </div>
             `;
 
@@ -3526,13 +3545,14 @@ const initStudentApp = async () => {
             if (x.notes) {
                 const notes = document.createElement("p");
                 notes.className = "student-glass-card__notes";
-                notes.textContent = x.notes;
+                notes.textContent = `یادداشت شما · ${x.notes}`;
                 card.append(notes);
             }
 
             const status = document.createElement("div");
             status.className = "student-glass-card__status";
-            status.innerHTML = `<span class="student-glass-card__status-dot"></span> <span>ارسال‌شده به مشاور</span>`;
+            status.dataset.state = progress.state;
+            status.textContent = `ارسال‌شده به مشاور · ${progress.label}`;
             card.append(status);
 
             return card;
