@@ -788,7 +788,37 @@ def send_student_daily_report_to_consultant(consultant_user: User, student_user:
     )
 
 
-def _send_weekly_plan_pdf_to_chat(chat_id: int | str, consultant_user: User, student_user: User, ws_date: date):
+def _show_exam_selector_for_pdf(chat_id: int | str, student_user: User, ws_date: date, message_id: int = None):
+    name = escape(student_user.full_name or student_user.phone or "دانش‌آموز")
+    ws_iso = _saturday_of(ws_date).isoformat()
+    txt = (
+        f"🎯 <b>انتخاب آزمون آزمایشی برای {name}</b>\n\n"
+        "لطفاً مشخص کنید این دانش‌آموز در کدام آزمون آزمایشی شرکت می‌کند تا "
+        "<b>برنامه راهبردی</b> و <b>نمودار تحلیل</b> روی صفحه دوم PDF برنامه هفتگی درج شود:"
+    )
+    markup = {
+        "inline_keyboard": [
+            [
+                {"text": "🟢 قلم‌چی (kanoon.ir)", "callback_data": f"set_exam:{student_user.id}:{ws_iso}:kanoon"},
+                {"text": "🔵 ماز (biomaze.ir)", "callback_data": f"set_exam:{student_user.id}:{ws_iso}:maze"},
+            ],
+            [{"text": "🟣 هر دو آزمون (قلم‌چی + ماز)", "callback_data": f"set_exam:{student_user.id}:{ws_iso}:both"}],
+            [{"text": "⚪ بدون آزمون آزمایشی", "callback_data": f"set_exam:{student_user.id}:{ws_iso}:none"}],
+            [{"text": "🔙 بازگشت به انتخاب هفته", "callback_data": f"plan_menu:{student_user.id}"}],
+        ]
+    }
+    _send_or_edit_menu(chat_id, txt, markup, message_id=message_id)
+
+
+def _send_weekly_plan_pdf_to_chat(
+    chat_id: int | str,
+    consultant_user: User,
+    student_user: User,
+    ws_date: date,
+    exam_type: str = "",
+):
+    from .exam_plans import EXAM_LABELS
+
     today = _tehran_today()
     this_sat = _saturday_of(today)
     ws_sat = _saturday_of(ws_date)
@@ -799,22 +829,32 @@ def _send_weekly_plan_pdf_to_chat(chat_id: int | str, consultant_user: User, stu
         qs = qs.filter(week_start_date=ws_sat)
     sessions = list(qs.order_by("weekday", "start_time", "id"))
 
+    effective_exam = (exam_type or student_user.target_exam or "").strip().lower()
     consultant_name = consultant_user.full_name or consultant_user.phone or ""
     pdf_bytes = generate_weekly_plan_pdf(
         student=student_user,
         consultant_name=consultant_name,
         week_start=ws_sat,
         sessions=sessions,
+        exam_type=effective_exam,
     )
     total_minutes = sum(int(s.planned_minutes or 0) for s in sessions)
-    total_tests = sum(int(s.test_count or 0) for s in sessions)
+    total_tests = sum(
+        0 if (s.mode == "written" and not (s.written_count or 0)) else int(s.test_count or 0)
+        for s in sessions
+    )
+    total_written = sum(
+        int(s.test_count or 0) if (s.mode == "written" and not (s.written_count or 0)) else int(s.written_count or 0)
+        for s in sessions
+    )
+    exam_label = EXAM_LABELS.get(effective_exam, "—")
     week_end = ws_sat + timedelta(days=6)
     caption = (
-        f"📅 <b>برنامه زمانی هفتگی {escape(student_user.full_name or 'دانش‌آموز')}</b>\n"
+        f"📅 <b>برنامه زمانی هفتگی + نمودار تحلیل {escape(student_user.full_name or 'دانش‌آموز')}</b>\n"
         f"🗓 شنبه {escape(format_jalali_day(ws_sat))} تا جمعه {escape(format_jalali_day(week_end, with_year=True))}\n"
-        f"⏱ مجموع مطالعه: <b>{escape(format_duration_persian(total_minutes))}</b> · "
-        f"تست: <b>{to_persian_digits(total_tests)}</b> · "
-        f"دروس: <b>{to_persian_digits(len(sessions))}</b>"
+        f"⏱ مجموع مطالعه: <b>{escape(format_duration_persian(total_minutes))}</b> · دروس: <b>{to_persian_digits(len(sessions))}</b>\n"
+        f"📝 تستی: <b>{to_persian_digits(total_tests)}</b> · تشریحی: <b>{to_persian_digits(total_written)}</b>\n"
+        f"🎯 آزمون: <b>{escape(exam_label)}</b>"
     )
     if not sessions:
         caption += "\n<i>(هنوز درسی برای این هفته ثبت نشده است)</i>"
@@ -827,6 +867,7 @@ def _send_weekly_plan_pdf_to_chat(chat_id: int | str, consultant_user: User, stu
         caption=caption,
         reply_markup={
             "inline_keyboard": [
+                [{"text": "🎯 تغییر آزمون آزمایشی", "callback_data": f"ask_exam:{student_user.id}:{ws_sat.isoformat()}"}],
                 [{"text": "📊 گزارش کار این دانش‌آموز", "callback_data": f"rep_menu:{student_user.id}"}],
                 [{"text": "🔙 پرونده دانش‌آموز", "callback_data": f"stu:{student_user.id}"}],
             ]
@@ -1052,6 +1093,46 @@ def _handle_callback_query(callback_query: dict) -> dict:
         _show_plan_weeks_menu(chat_id, consultant_user, student, message_id=message_id)
         return {"status": "plan_menu", "student_id": student.id}
 
+    if data.startswith("ask_exam:"):
+        parts = data.split(":")
+        if len(parts) != 3 or not parts[1].isdigit():
+            answer_callback_query(cq_id, "درخواست نامعتبر است.", show_alert=True)
+            return {"status": "invalid_ask_exam"}
+        student = _get_authorized_student(consultant_user, int(parts[1]))
+        if not student:
+            answer_callback_query(cq_id, "دسترسی به این دانش‌آموز ندارید.", show_alert=True)
+            return {"status": "forbidden_student"}
+        try:
+            ws_date = date.fromisoformat(parts[2])
+        except ValueError:
+            answer_callback_query(cq_id, "تاریخ نامعتبر است.", show_alert=True)
+            return {"status": "invalid_date"}
+        answer_callback_query(cq_id)
+        _show_exam_selector_for_pdf(chat_id, student, ws_date)
+        return {"status": "exam_asked", "student_id": student.id}
+
+    if data.startswith("set_exam:"):
+        from .exam_plans import VALID_EXAM_CODES
+        parts = data.split(":")
+        if len(parts) != 4 or not parts[1].isdigit() or parts[3] not in VALID_EXAM_CODES:
+            answer_callback_query(cq_id, "انتخاب آزمون نامعتبر است.", show_alert=True)
+            return {"status": "invalid_set_exam"}
+        student = _get_authorized_student(consultant_user, int(parts[1]))
+        if not student:
+            answer_callback_query(cq_id, "دسترسی به این دانش‌آموز ندارید.", show_alert=True)
+            return {"status": "forbidden_student"}
+        try:
+            ws_date = date.fromisoformat(parts[2])
+        except ValueError:
+            answer_callback_query(cq_id, "تاریخ نامعتبر است.", show_alert=True)
+            return {"status": "invalid_date"}
+        chosen_exam = parts[3]
+        student.target_exam = chosen_exam
+        student.save(update_fields=("target_exam",))
+        answer_callback_query(cq_id, "آزمون ثبت شد؛ در حال ساخت PDF…")
+        res = _send_weekly_plan_pdf_to_chat(chat_id, consultant_user, student, ws_date, exam_type=chosen_exam)
+        return {"status": "plan_pdf_sent" if res.get("ok") else "plan_pdf_failed", "student_id": student.id, "exam": chosen_exam}
+
     if data.startswith("plan_pdf:"):
         parts = data.split(":")
         if len(parts) != 3 or not parts[1].isdigit():
@@ -1066,7 +1147,11 @@ def _handle_callback_query(callback_query: dict) -> dict:
         except ValueError:
             answer_callback_query(cq_id, "تاریخ شروع هفته نامعتبر است.", show_alert=True)
             return {"status": "invalid_date"}
-        answer_callback_query(cq_id, "در حال ساخت PDF برنامه هفتگی…")
+        if not (student.target_exam or "").strip():
+            answer_callback_query(cq_id, "ابتدا آزمون آزمایشی دانش‌آموز را انتخاب کنید.")
+            _show_exam_selector_for_pdf(chat_id, student, ws_date, message_id=message_id)
+            return {"status": "exam_asked", "student_id": student.id}
+        answer_callback_query(cq_id, "در حال ساخت PDF برنامه و تحلیل…")
         res = _send_weekly_plan_pdf_to_chat(chat_id, consultant_user, student, ws_date)
         return {"status": "plan_pdf_sent" if res.get("ok") else "plan_pdf_failed", "student_id": student.id}
 

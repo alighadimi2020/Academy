@@ -38,6 +38,46 @@ class StudyTimerAndReportsTests(TestCase):
             }
         )
 
+    def test_week_preview_matches_student_and_archive(self):
+        self.client.force_login(self.consultant_user)
+        base = "/api/consultations/study-sessions/"
+        today = _tehran_today()
+        saturday = today - timedelta(days=(today.weekday() + 2) % 7)
+        student = self.student_user.pk
+        payload = dict(student_id=student, weekday=6, subject="ریاضی", planned_minutes=120,
+                       instructions="تمرین", mode="test", test_count=20, color="rose")
+        future = (saturday + timedelta(days=7)).isoformat()
+        created = self.client.post(base + "create/", dict(payload, week_start_date=future), content_type="application/json")
+        self.assertEqual(created.status_code, 201)
+        archive = self.client.get(base + "weeks/", {"student": student}).json()["results"]
+        self.assertEqual([(w["week_start"], w["session_count"]) for w in archive[:2]],
+                         [(saturday.isoformat(), 0), (future, 1)])
+        response = self.client.post(base + "create/", payload, content_type="application/json")
+        self.assertEqual(response.json()["week_start_date"], saturday.isoformat())
+        preview = self.client.get(base, {"student": student, "week_start": saturday}).json()["results"]
+        self.assertEqual(len(preview), 1)
+        self.assertEqual({k: preview[0][k] for k in payload}, payload)
+        self.client.force_login(self.student_user)
+        self.assertEqual(self.client.get(base).json()["results"], preview)
+
+    def test_reassigned_student_is_removed_from_planner(self):
+        base = "/api/consultations/study-sessions/"
+        self.client.force_login(self.consultant_user)
+        student = self.student_user.pk
+        payload = dict(student_id=student, weekday=3, subject="زیست")
+        session = self.client.post(base + "create/", payload, content_type="application/json").json()["id"]
+        self.req.assigned_consultant = self.other_profile
+        self.req.save(update_fields=["assigned_consultant"])
+        self.assertEqual(self.client.get("/api/consultations/requests/").json()["results"], [])
+        self.assertEqual(self.client.get(base).json()["results"], [])
+        for path in ("", "weeks/", "export-pdf/"):
+            self.assertEqual(self.client.get(base + path, {"student": student}).status_code, 403)
+        self.assertEqual(self.client.post(base + "create/", payload, content_type="application/json").status_code, 403)
+        for action in ("update", "delete"):
+            response = self.client.post(f"{base}{session}/{action}/", {"weekday": 5}, content_type="application/json")
+            self.assertIn(response.status_code, (400, 403, 404))
+        self.assertEqual(StudySession.objects.get(pk=session).weekday, 3)
+
     def test_timer_and_report_ranking(self):
         self.client.force_login(self.student_user)
         today = _tehran_today()
@@ -656,9 +696,15 @@ class TelegramConsultantBotTests(TestCase):
             self.assertTrue(rep_bytes.startswith(b"%PDF-"))
             self.assertIn("study-report-", rep_fname)
 
-            # Authorized consultant requests weekly plan PDF
-            res_plan = process_telegram_update(self._cb_update(888001, f"plan_pdf:{self.student.id}:{self.this_sat.isoformat()}"))
+            # Authorized consultant requests weekly plan PDF -> asks exam first if unset
+            res_ask = process_telegram_update(self._cb_update(888001, f"plan_pdf:{self.student.id}:{self.this_sat.isoformat()}"))
+            self.assertEqual(res_ask["status"], "exam_asked")
+
+            # Selecting exam saves target_exam and immediately sends multi-page PDF
+            res_plan = process_telegram_update(self._cb_update(888001, f"set_exam:{self.student.id}:{self.this_sat.isoformat()}:kanoon"))
             self.assertEqual(res_plan["status"], "plan_pdf_sent")
+            self.student.refresh_from_db()
+            self.assertEqual(self.student.target_exam, "kanoon")
             self.assertEqual(len(uploaded_docs), 2)
             plan_fname, plan_bytes, _ = uploaded_docs[1][2]["document"]
             self.assertTrue(plan_bytes.startswith(b"%PDF-"))
@@ -735,3 +781,146 @@ class TelegramConsultantBotTests(TestCase):
         )
         self.assertTrue(pdf_bytes.startswith(b"%PDF-"))
         self.assertGreater(pdf_bytes.count(b"/Type /Page\n") + pdf_bytes.count(b"/Type /Page "), 1)
+
+
+class WeeklyPlanAnalyticsAndExamTests(TestCase):
+    def setUp(self):
+        from .telegram_service import _saturday_of, _tehran_today
+        self.today = _tehran_today()
+        self.this_sat = _saturday_of(self.today)
+        self.consultant = User.objects.create_user(
+            phone="09123331010", password="ConsPass!2026", full_name="دکتر امیر صادقی", role="consultant"
+        )
+        self.student = User.objects.create_user(
+            phone="09123332020", password="StuPass!2026", full_name="زهرا نادری", role="student", grade="12", major="experimental"
+        )
+        self.other_student = User.objects.create_user(
+            phone="09123332021", password="StuPass!2026", full_name="علی اکبری", role="student", grade="11", major="math"
+        )
+        self.profile, _ = ConsultantProfile.objects.get_or_create(user=self.consultant)
+        ConsultationRequest.objects.create(
+            student=self.student,
+            plan="vip",
+            status=ConsultationRequest.Status.APPROVED,
+            assigned_consultant=self.profile,
+        )
+
+    def test_video_mode_and_written_count_api_and_analytics(self):
+        import json
+        from .study_models import StudySession
+        from .pdf_export import compute_weekly_analytics
+        from .exam_plans import lookup_konkoor_timing
+
+        self.client.force_login(self.consultant)
+        res_create = self.client.post(
+            "/api/consultations/study-sessions/create/",
+            data=json.dumps({
+                "student_id": self.student.id,
+                "weekday": 0,
+                "planned_minutes": 90,
+                "subject": "زیست‌شناسی دوازدهم - فصل ۳",
+                "mode": "video",
+                "test_count": 0,
+                "written_count": 0,
+                "color": "lavender",
+                "week_start_date": self.this_sat.isoformat(),
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(res_create.status_code, 201)
+
+        res_create2 = self.client.post(
+            "/api/consultations/study-sessions/create/",
+            data=json.dumps({
+                "student_id": self.student.id,
+                "weekday": 1,
+                "planned_minutes": 60,
+                "subject": "فیزیک دوازدهم - حرکت‌شناسی",
+                "mode": "test",
+                "test_count": 30,
+                "written_count": 10,
+                "color": "blue",
+                "week_start_date": self.this_sat.isoformat(),
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(res_create2.status_code, 201)
+
+        res_list = self.client.get(f"/api/consultations/study-sessions/?student={self.student.id}&week_start={self.this_sat.isoformat()}")
+        self.assertEqual(res_list.status_code, 200)
+        items = res_list.json()["results"]
+        self.assertEqual(len(items), 2)
+        self.assertTrue(any(i["mode"] == "video" for i in items))
+        self.assertTrue(any(i["written_count"] == 10 for i in items))
+
+        sessions = list(StudySession.objects.filter(student=self.student))
+        stats = compute_weekly_analytics(sessions, self.student)
+        self.assertEqual(stats["total_minutes"], 150)
+        self.assertEqual(stats["video_minutes"], 90)
+        self.assertAlmostEqual(stats["video_pct"], 60.0, places=1)
+        self.assertEqual(stats["non_video_minutes"], 60)
+        self.assertEqual(stats["total_tests"], 30)
+        self.assertEqual(stats["total_written"], 10)
+        # 60 mins / (30 + 10 = 40 questions) = 90 seconds per question
+        self.assertAlmostEqual(stats["avg_sec_per_q"], 90.0, places=1)
+
+        bio_k = lookup_konkoor_timing("زیست‌شناسی دوازدهم", "experimental")
+        phys_k = lookup_konkoor_timing("فیزیک دوازدهم", "experimental")
+        math_k = lookup_konkoor_timing("حسابان", "math")
+        self.assertIsNotNone(bio_k)
+        self.assertEqual(bio_k["seconds_per_q"], 60)
+        self.assertEqual(phys_k["seconds_per_q"], 80)
+        self.assertEqual(math_k["seconds_per_q"], 105)
+
+    def test_exam_plan_preview_rbac_and_pdf_export_saves_exam(self):
+        from .study_models import StudySession
+
+        StudySession.objects.create(
+            student=self.student,
+            consultant=self.consultant,
+            weekday=0,
+            planned_minutes=120,
+            subject="شیمی دوازدهم - اسید و باز",
+            mode="test",
+            test_count=40,
+            written_count=5,
+            color="mint",
+            week_start_date=self.this_sat,
+        )
+        StudySession.objects.create(
+            student=self.student,
+            consultant=self.consultant,
+            weekday=2,
+            planned_minutes=90,
+            subject="ریاضی دوازدهم - فیلم آموزشی",
+            mode="video",
+            color="peach",
+            week_start_date=self.this_sat,
+        )
+
+        # Unauthenticated blocked
+        self.assertEqual(self.client.get(f"/api/consultations/exam-plan/?student={self.student.id}").status_code, 401)
+
+        # Assigned consultant allowed
+        self.client.force_login(self.consultant)
+        r_prev = self.client.get(f"/api/consultations/exam-plan/?student={self.student.id}&exam=maze&week_start={self.this_sat.isoformat()}")
+        self.assertEqual(r_prev.status_code, 200)
+        plan = r_prev.json()["plan"]
+        self.assertEqual(plan["exam_code"], "maze")
+        self.assertIn("biomaze.ir", plan["source_short"])
+
+        # Unassigned student blocked
+        r_idor = self.client.get(f"/api/consultations/exam-plan/?student={self.other_student.id}")
+        self.assertEqual(r_idor.status_code, 403)
+
+        # Export PDF saves target_exam and returns >= 2 pages
+        r_pdf = self.client.get(
+            f"/api/consultations/study-sessions/export-pdf/?student={self.student.id}&week_start={self.this_sat.isoformat()}&exam=kanoon&exam_note=فصل+اول+و+دوم"
+        )
+        self.assertEqual(r_pdf.status_code, 200)
+        self.assertEqual(r_pdf["Content-Type"], "application/pdf")
+        self.assertTrue(r_pdf.content.startswith(b"%PDF-"))
+        page_count = r_pdf.content.count(b"/Type /Page\n") + r_pdf.content.count(b"/Type /Page ")
+        self.assertGreaterEqual(page_count, 2)
+        self.student.refresh_from_db()
+        self.assertEqual(self.student.target_exam, "kanoon")

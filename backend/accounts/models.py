@@ -46,6 +46,13 @@ class User(AbstractUser):
         ("technical", "فنی"),
     )
     GENDER_CHOICES = (("female", "دختر"), ("male", "پسر"))
+    EXAM_CHOICES = (
+        ("", "انتخاب نشده"),
+        ("kanoon", "آزمون قلم‌چی (کانون)"),
+        ("maze", "آزمون ماز"),
+        ("both", "هر دو (قلم‌چی و ماز)"),
+        ("none", "بدون آزمون آزمایشی"),
+    )
 
     phone = models.CharField(max_length=50, unique=True, verbose_name="نام کاربری یا شماره موبایل")
     full_name = models.CharField(max_length=100, verbose_name="نام و نام خانوادگی")
@@ -54,6 +61,7 @@ class User(AbstractUser):
     grade = models.CharField(max_length=10, choices=GRADE_CHOICES, blank=True, verbose_name="پایه تحصیلی")
     major = models.CharField(max_length=20, choices=MAJOR_CHOICES, blank=True, verbose_name="رشته تحصیلی")
     gender = models.CharField(max_length=10, choices=GENDER_CHOICES, blank=True, verbose_name="جنسیت")
+    target_exam = models.CharField(max_length=20, choices=EXAM_CHOICES, blank=True, default="", verbose_name="آزمون آزمایشی هدف")
     avatar = models.ImageField(upload_to="avatars/", null=True, blank=True, verbose_name="تصویر پروفایل")
 
     ROLE_CHOICES = (

@@ -262,6 +262,20 @@ def create_request(request):
     return JsonResponse(request_payload(item, request.user), status=201)
 
 
+def _planner_assignments(consultant):
+    return ConsultationRequest.objects.filter(
+        status=ConsultationRequest.Status.APPROVED, assigned_consultant__user=consultant,
+        student__role="student", student__is_active=True,
+    )
+
+
+def _consultant_sessions(consultant):
+    from .study_models import StudySession
+    return StudySession.objects.filter(
+        consultant=consultant, student_id__in=_planner_assignments(consultant).values("student_id")
+    )
+
+
 @require_GET
 def request_list(request):
     if not request.user.is_authenticated or not request.user.is_active:
@@ -270,8 +284,7 @@ def request_list(request):
     if request.user.role == "student":
         queryset = queryset.filter(student=request.user)
     elif request.user.role == "consultant":
-        profile = get_profile_for(request.user)
-        queryset = queryset.filter(status=ConsultationRequest.Status.APPROVED, assigned_consultant=profile)
+        queryset = queryset.filter(pk__in=_planner_assignments(request.user).values("pk"))
         from django.db.models import Q
         grade = request.GET.get("grade", "").strip()
         major = request.GET.get("major", "").strip()
@@ -600,8 +613,15 @@ def study_sessions(request):
     if not request.user.is_authenticated or not request.user.is_active: return error("وارد حساب کاربری شوید.", 401)
     if request.user.role == "student": rows = StudySession.objects.filter(student=request.user)
     elif request.user.role == "consultant":
-        rows = StudySession.objects.filter(consultant=request.user)
-        if request.GET.get("student"): rows = rows.filter(student_id=request.GET["student"])
+        rows = _consultant_sessions(request.user)
+        if request.GET.get("student"):
+            try:
+                student_id = int(request.GET["student"])
+            except ValueError:
+                return error("شناسه دانش‌آموز نامعتبر است.", 400)
+            if not _planner_assignments(request.user).filter(student_id=student_id).exists():
+                return error("این دانش‌آموز به شما تخصیص داده نشده است.", 403)
+            rows = rows.filter(student_id=student_id)
     elif request.user.role in MANAGER_ROLES:
         rows = StudySession.objects.all()
         if request.GET.get("student"): rows = rows.filter(student_id=request.GET["student"])
@@ -635,6 +655,7 @@ def study_sessions(request):
                 "subject": x.subject,
                 "mode": x.mode,
                 "test_count": x.test_count,
+                "written_count": x.written_count,
                 "instructions": x.instructions,
                 "color": x.color,
                 "week_start_date": x.week_start_date.isoformat() if x.week_start_date else None,
@@ -663,6 +684,8 @@ def study_session_weeks(request):
         return error("شناسه دانش‌آموز الزامی است.", 400)
 
     if request.user.role == "consultant":
+        if not _planner_assignments(request.user).filter(student_id=target_student_id).exists():
+            return error("این دانش‌آموز به شما تخصیص داده نشده است.", 403)
         rows = StudySession.objects.filter(student_id=target_student_id, consultant=request.user)
     elif request.user.role in MANAGER_ROLES:
         rows = StudySession.objects.filter(student_id=target_student_id)
@@ -671,9 +694,8 @@ def study_session_weeks(request):
     else:
         return error("دسترسی ندارید.", 403)
 
-    now = timezone.now()
-    days_since_saturday = (now.weekday() - 5) % 7
-    this_saturday = (now - timedelta(days=days_since_saturday)).date()
+    today = _tehran_today()
+    this_saturday = today - timedelta(days=(today.weekday() + 2) % 7)
 
     agg = rows.aggregate(min_ws=Min("week_start_date"), max_ws=Max("week_start_date"), total_count=Count("id"))
     min_ws = agg["min_ws"]
@@ -684,7 +706,7 @@ def study_session_weeks(request):
         if not min_ws or min_ws > this_saturday:
             min_ws = this_saturday
 
-    start_sat = min_ws if min_ws else this_saturday
+    start_sat = min(min_ws or this_saturday, this_saturday)
     future_limit = this_saturday + timedelta(weeks=4)
     end_sat = max_ws if (max_ws and max_ws > future_limit) else future_limit
 
@@ -804,15 +826,7 @@ def export_weekly_plan_pdf(request):
             return error("دانش‌آموز یافت نشد.", 404)
 
         if request.user.role == "consultant":
-            is_assigned = ConsultationRequest.objects.filter(
-                student=target_student,
-                assigned_consultant__user=request.user,
-                status=ConsultationRequest.Status.APPROVED,
-            ).exists()
-            has_sessions = StudySession.objects.filter(
-                student=target_student, consultant=request.user
-            ).exists()
-            if not is_assigned and not has_sessions:
+            if not _planner_assignments(request.user).filter(student=target_student).exists():
                 return error("این دانش‌آموز به شما تخصیص داده نشده است.", 403)
             base_qs = StudySession.objects.filter(student=target_student, consultant=request.user)
             consultant_name = request.user.full_name or request.user.phone
@@ -844,11 +858,21 @@ def export_weekly_plan_pdf(request):
         if first_c:
             consultant_name = first_c.full_name or first_c.phone
 
+    from .exam_plans import VALID_EXAM_CODES
+    exam_param = (request.GET.get("exam") or "").strip().lower()
+    exam_note = (request.GET.get("exam_note") or "").strip()[:400]
+    if request.user.role in {"consultant", *MANAGER_ROLES} and exam_param in VALID_EXAM_CODES:
+        target_student.target_exam = exam_param
+        target_student.save(update_fields=("target_exam",))
+    effective_exam = exam_param if exam_param in VALID_EXAM_CODES else (target_student.target_exam or "")
+
     pdf_bytes = generate_weekly_plan_pdf(
         student=target_student,
         consultant_name=consultant_name,
         week_start=ws_date,
         sessions=sessions_list,
+        exam_type=effective_exam,
+        exam_note=exam_note,
     )
 
     ascii_filename = f"weekly-plan-{target_student.id}-{ws_date.isoformat()}.pdf"
@@ -865,6 +889,67 @@ def export_weekly_plan_pdf(request):
     return response
 
 
+@require_GET
+def exam_strategic_plan_preview(request):
+    from .exam_plans import VALID_EXAM_CODES, get_exam_strategic_plan
+    if not request.user.is_authenticated or not request.user.is_active:
+        return error("وارد حساب کاربری شوید.", 401)
+
+    requested_student_id = request.GET.get("student")
+    if request.user.role == "student":
+        if requested_student_id:
+            try:
+                if int(requested_student_id) != request.user.id:
+                    return error("دسترسی ندارید.", 403)
+            except (TypeError, ValueError):
+                return error("شناسه دانش‌آموز نامعتبر است.", 400)
+        target_student = request.user
+    elif request.user.role == "consultant" or request.user.role in MANAGER_ROLES:
+        if not requested_student_id:
+            return error("شناسه دانش‌آموز الزامی است.", 400)
+        try:
+            student_pk = int(requested_student_id)
+        except (TypeError, ValueError):
+            return error("شناسه دانش‌آموز نامعتبر است.", 400)
+        target_student = User.objects.filter(pk=student_pk, role="student").first()
+        if not target_student:
+            return error("دانش‌آموز یافت نشد.", 404)
+        if request.user.role == "consultant":
+            if not _planner_assignments(request.user).filter(student=target_student).exists():
+                return error("این دانش‌آموز به شما تخصیص داده نشده است.", 403)
+    else:
+        return error("دسترسی ندارید.", 403)
+
+    today = _tehran_today()
+    this_saturday = today - timedelta(days=(today.weekday() + 2) % 7)
+    ws_str = (request.GET.get("week_start") or "").strip()
+    if ws_str:
+        try:
+            ws_date = datetime.strptime(ws_str, "%Y-%m-%d").date()
+            ws_date = ws_date - timedelta(days=(ws_date.weekday() + 2) % 7)
+        except (ValueError, TypeError):
+            return error("تاریخ شروع هفته نامعتبر است.", 400)
+    else:
+        ws_date = this_saturday
+
+    exam_param = (request.GET.get("exam") or "").strip().lower()
+    exam_code = exam_param if exam_param in VALID_EXAM_CODES else (target_student.target_exam or "")
+    exam_note = (request.GET.get("exam_note") or "").strip()[:400]
+
+    plan = get_exam_strategic_plan(
+        exam_code,
+        grade=(target_student.grade or "").strip(),
+        major=(target_student.major or "").strip(),
+        week_start=ws_date,
+        custom_note=exam_note,
+    )
+    return JsonResponse({
+        "saved_exam": target_student.target_exam or "",
+        "student_name": target_student.full_name or target_student.phone,
+        "plan": plan,
+    })
+
+
 @require_POST
 @csrf_protect
 def study_sessions_create(request):
@@ -873,17 +958,17 @@ def study_sessions_create(request):
     if not request.user.is_authenticated or not request.user.is_active: return error("وارد حساب کاربری شوید.", 401)
     if request.user.role != "consultant": return error("فقط مشاور می‌تواند برنامه ثبت کند.", 403)
     try:
-        data=json.loads(request.body or b"{}"); student_id=int(data.get("student_id")); weekday=int(data.get("weekday")); minutes=int(data.get("planned_minutes",60)); subject=str(data.get("subject","")).strip(); mode=data.get("mode","study"); tests=int(data.get("test_count",0) or 0)
-        if not 0 <= weekday <= 6 or not 1 <= minutes <= 1440 or not subject or len(subject)>150 or mode not in {"test","written","study"} or not 0 <= tests <= 5000: raise ValueError
+        data=json.loads(request.body or b"{}"); student_id=int(data.get("student_id")); weekday=int(data.get("weekday")); minutes=int(data.get("planned_minutes",60)); subject=str(data.get("subject","")).strip(); mode=data.get("mode","study"); tests=int(data.get("test_count",0) or 0); writtens=int(data.get("written_count",0) or 0)
+        if not 0 <= weekday <= 6 or not 1 <= minutes <= 1440 or not subject or len(subject)>150 or mode not in {"test","written","study","video"} or not 0 <= tests <= 5000 or not 0 <= writtens <= 5000: raise ValueError
         student=get_user_model().objects.get(pk=student_id,role="student",is_active=True)
-        if not ConsultationRequest.objects.filter(student=student,assigned_consultant__user=request.user,status="approved").exists(): return error("این دانش‌آموز به شما تخصیص داده نشده است.",403)
-        week_start_date = None
-        ws_str = data.get("week_start_date")
-        if ws_str:
-            try:
-                week_start_date = datetime.strptime(str(ws_str).strip(), "%Y-%m-%d").date()
-            except (ValueError, TypeError):
-                pass
+        if not _planner_assignments(request.user).filter(student=student).exists():
+            return error("این دانش‌آموز به شما تخصیص داده نشده است.", 403)
+        today = _tehran_today()
+        week_start_date = today - timedelta(days=(today.weekday() + 2) % 7)
+        if data.get("week_start_date"):
+            week_start_date = datetime.strptime(str(data["week_start_date"]).strip(), "%Y-%m-%d").date()
+            if week_start_date.weekday() != 5:
+                return error("تاریخ آغاز هفته باید شنبه باشد.", 400)
         item=StudySession.objects.create(
             student=student,
             consultant=request.user,
@@ -892,6 +977,7 @@ def study_sessions_create(request):
             subject=subject,
             mode=mode,
             test_count=tests,
+            written_count=writtens,
             instructions=str(data.get("instructions",""))[:500],
             color=data.get("color") if data.get("color") in {"mint","blue","peach","lavender","rose","yellow"} else "mint",
             week_start_date=week_start_date
@@ -910,7 +996,7 @@ def study_sessions_delete(request, session_id):
         if request.user.role in {"manager", "admin"}:
             item = StudySession.objects.get(pk=session_id)
         else:
-            item = StudySession.objects.get(pk=session_id, consultant=request.user)
+            item = _consultant_sessions(request.user).get(pk=session_id)
         item.delete()
         return JsonResponse({"detail": "سهمیهٔ مطالعه با موفقیت حذف شد.", "ok": True})
     except StudySession.DoesNotExist:
@@ -927,7 +1013,7 @@ def study_sessions_update(request, session_id):
         if request.user.role in {"manager", "admin"}:
             item = StudySession.objects.get(pk=session_id)
         else:
-            item = StudySession.objects.get(pk=session_id, consultant=request.user)
+            item = _consultant_sessions(request.user).get(pk=session_id)
         data = json.loads(request.body or b"{}")
         if "weekday" in data:
             wd = int(data["weekday"])
@@ -939,14 +1025,26 @@ def study_sessions_update(request, session_id):
                 item.planned_minutes = mins
         if "color" in data and data["color"] in {"mint","blue","peach","lavender","rose","yellow"}:
             item.color = data["color"]
+        if "mode" in data and data["mode"] in {"test", "written", "study", "video"}:
+            item.mode = data["mode"]
+        if "test_count" in data:
+            tc = int(data["test_count"] or 0)
+            if 0 <= tc <= 5000:
+                item.test_count = tc
+        if "written_count" in data:
+            wc = int(data["written_count"] or 0)
+            if 0 <= wc <= 5000:
+                item.written_count = wc
         if "instructions" in data:
             item.instructions = str(data["instructions"])[:500]
         if "week_start_date" in data:
             ws = data["week_start_date"]
             if ws:
                 item.week_start_date = datetime.strptime(str(ws).strip(), "%Y-%m-%d").date()
+                if item.week_start_date.weekday() != 5:
+                    return error("تاریخ آغاز هفته باید شنبه باشد.", 400)
             else:
-                item.week_start_date = None
+                return error("تاریخ آغاز هفته الزامی است.", 400)
         item.save()
         return JsonResponse({
             "id": item.id,
@@ -954,6 +1052,8 @@ def study_sessions_update(request, session_id):
             "planned_minutes": item.planned_minutes,
             "subject": item.subject,
             "mode": item.mode,
+            "test_count": item.test_count,
+            "written_count": item.written_count,
             "instructions": item.instructions,
             "color": item.color,
             "week_start_date": item.week_start_date.isoformat() if item.week_start_date else None,

@@ -7,7 +7,7 @@
     <title>پنل مشاور | آکادمی پایه</title>
 
     <link rel="stylesheet" href="css/fonts.css?v=20261017_25">
-    <link rel="stylesheet" href="css/consultant.css?v=20261219_5">
+    <link rel="stylesheet" href="css/consultant.css?v=20261223_1">
     <link rel="stylesheet" href="css/consultations.css?v=20261017_25">
     <link rel="stylesheet" href="css/gatekeeper.css?v=20261023_1">
 </head>
@@ -358,8 +358,9 @@
                         </div>
                     </div>
 
-                    <!-- Hidden input to maintain compatibility with plannerPicker -->
-                    <input type="hidden" id="planner-student" value="">
+                    <label class="planner-student-picker">دانش‌آموزان من
+                        <select id="planner-student" disabled></select>
+                    </label>
 
                     <!-- Dossier Tabs -->
                     <div class="dossier-tabs-nav">
@@ -488,8 +489,9 @@
                             <div class="planner-form-fields-grid">
                                 <label>روز هفته<select name="weekday" id="planner-weekday-select"><option value="0">شنبه</option><option value="1">یکشنبه</option><option value="2">دوشنبه</option><option value="3">سه‌شنبه</option><option value="4">چهارشنبه</option><option value="5">پنجشنبه</option><option value="6">جمعه</option></select></label>
                                 <label>مدت مطالعه (دقیقه)<input name="planned_minutes" type="number" min="1" max="1440" value="120" required></label>
-                                <label>نوع فعالیت<select name="mode"><option value="test">حل تست</option><option value="written">حل تشریحی</option><option value="study">مطالعهٔ درس‌نامه</option></select></label>
+                                <label>نوع فعالیت<select name="mode"><option value="test">حل تست</option><option value="written">حل تشریحی</option><option value="study">مطالعهٔ درس‌نامه</option><option value="video">ویدیو / کلاس</option></select></label>
                                 <label>هدف تست (تعداد)<input name="test_count" type="number" min="0" max="5000" value="0"></label>
+                                <label>سوال تشریحی (تعداد)<input name="written_count" type="number" min="0" max="5000" value="0"></label>
                                 <label>رنگ باکس<select name="color"><option value="mint">سبز</option><option value="blue">آبی</option><option value="peach">هلویی</option><option value="lavender">یاسی</option><option value="rose">صورتی</option><option value="yellow">زرد</option></select></label>
                                 <label class="plan-instructions">تمرین‌ها و توضیحات تکلیف<textarea name="instructions" id="planner-instructions-input" rows="3" maxlength="500" placeholder="مثلاً تمرین‌های ۳ تا ۸ صفحهٔ ۴۲ و مرور تست‌های نشان‌دار"></textarea></label>
                             </div>
@@ -681,6 +683,62 @@
                             </div>
                             <div class="archive-modal-list" id="archiveModalList">
                                 <p class="consultant-article-hint">در حال بارگذاری آرشیو هفته‌ها…</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Exam Selection & Analytics PDF Export Modal -->
+                    <div class="dossier-archive-modal-backdrop" id="pdfExportModalBackdrop" style="display: none;">
+                        <div class="dossier-archive-modal pdf-export-modal" id="pdfExportModal" role="dialog" aria-modal="true" aria-labelledby="pdfExportModalTitle">
+                            <div class="archive-modal-header">
+                                <div class="archive-modal-title-wrap">
+                                    <span class="archive-modal-icon-wrap">
+                                        <svg class="formal-svg-icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><polyline points="9 15 12 18 15 15"/></svg>
+                                    </span>
+                                    <div>
+                                        <h3 id="pdfExportModalTitle">خروجی PDF برنامه + نمودار تحلیل و آزمون</h3>
+                                        <small id="pdfExportModalSubtitle">ابتدا مشخص کنید دانش‌آموز در کدام آزمون آزمایشی شرکت می‌کند تا برنامه راهبردی روی فایل PDF درج شود.</small>
+                                    </div>
+                                </div>
+                                <button type="button" class="archive-modal-close" id="pdfExportModalCloseBtn" aria-label="بستن">×</button>
+                            </div>
+                            <div class="pdf-export-modal-body">
+                                <div class="pdf-exam-choices" id="pdfExamChoices" role="radiogroup" aria-label="انتخاب آزمون آزمایشی">
+                                    <button type="button" class="pdf-exam-chip" data-exam="kanoon">
+                                        <strong>قلم‌چی (کانون)</strong>
+                                        <small>برنامه راهبردی kanoon.ir</small>
+                                    </button>
+                                    <button type="button" class="pdf-exam-chip" data-exam="maze">
+                                        <strong>آزمون ماز</strong>
+                                        <small>برنامه راهبردی biomaze.ir</small>
+                                    </button>
+                                    <button type="button" class="pdf-exam-chip" data-exam="both">
+                                        <strong>هر دو (قلم‌چی + ماز)</strong>
+                                        <small>تطبیق هم‌زمان هر دو آزمون</small>
+                                    </button>
+                                    <button type="button" class="pdf-exam-chip" data-exam="none">
+                                        <strong>بدون آزمون آزمایشی</strong>
+                                        <small>فقط برنامه و نمودار تحلیل</small>
+                                    </button>
+                                </div>
+
+                                <div class="pdf-exam-preview" id="pdfExamPreviewBox">
+                                    <div class="pdf-exam-preview-head">
+                                        <strong id="pdfExamPreviewTitle">در حال بارگذاری برنامه راهبردی…</strong>
+                                        <span id="pdfExamPreviewDate" class="pdf-exam-date-pill"></span>
+                                    </div>
+                                    <ul id="pdfExamPreviewBullets" class="pdf-exam-bullets"></ul>
+                                </div>
+
+                                <label class="pdf-exam-note-label" for="pdfExamCustomNote">
+                                    یادداشت یا مباحث دقیق آزمون این هفته (اختیاری)
+                                    <textarea id="pdfExamCustomNote" rows="2" maxlength="400" placeholder="مثلاً: بودجه‌بندی زیست فصل ۳ و ۴، شیمی اسید و باز تا صفحه ۵۲"></textarea>
+                                </label>
+
+                                <div class="pdf-export-modal-actions">
+                                    <button type="button" class="week-nav-btn" id="pdfExportCancelBtn">انصراف</button>
+                                    <button type="button" class="week-pdf-btn" id="pdfExportConfirmBtn">دانلود PDF برنامه و تحلیل</button>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -898,8 +956,8 @@
 <script src="js/curriculum-data.js?v=20261017_25"></script>
 <script src="js/password-toggle.js?v=20261208_1"></script>
 <script src="js/study-progress.js?v=20261219_5"></script>
-<script src="js/planner-pdf.js?v=20261219_5"></script>
-<script src="js/consultant.js?v=20261219_5"></script>
+<script src="js/planner-pdf.js?v=20261223_1"></script>
+<script src="js/consultant.js?v=20261223_1"></script>
 
 </body>
 </html>

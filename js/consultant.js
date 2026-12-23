@@ -30,6 +30,7 @@ const initConsultantApp = async () => {
         container.replaceChildren(p);
     };
     let plannerStudents = [];
+    let consultantId;
     let consultantAvatarInitialized = false;
     let currentDossierStudent = null;
     let currentWeekStartIso = "";
@@ -249,12 +250,9 @@ const initConsultantApp = async () => {
             if (student) {
                 openStudentDossier(student, false, requestedTab || "planner");
                 return;
-            } else {
-                const dossierView = document.getElementById("view-student-dossier");
-                if (dossierView) dossierView.style.display = "block";
             }
-            navItems.forEach(item => item.classList.toggle("active", item.dataset.page === "students"));
-            if (titleEl) titleEl.textContent = "پرونده تحصیلی دانش‌آموز";
+            showPage("students");
+            return;
         } else {
             const targetViewId = 
                 name === "students" ? "view-students" :
@@ -403,15 +401,15 @@ const initConsultantApp = async () => {
             user = await meResponse.json();
         }
         if (user.role !== "consultant") { location.assign(user.role === "student" ? "student.html" : "manager.html"); return; }
+        consultantId = user.id;
         const consultantName = user.full_name || "مشاور";
         ["consultant-account-name", "consultant-header-name"].forEach((id) => { const node = document.getElementById(id); if (node) node.textContent = consultantName; });
         loadConsultantProfile();
         initConsultantChangePassword();
-        loadAssignedStudents();
         loadTelegramStatus();
         loadManagerSupportRoom();
         initConsultantArticlesFilters();
-        await loadConsultantArticles();
+        loadConsultantArticles();
     } catch (error) {
         const grid = document.getElementById("consultant-article-list");
         if (grid) showHintText(grid, error.message || "خطا در بارگذاری پنل.");
@@ -809,7 +807,10 @@ const initConsultantApp = async () => {
     let assignedFilterTimeout;
     ["consultant-student-search","consultant-student-grade","consultant-student-major","consultant-student-gender"].forEach(id=>document.getElementById(id)?.addEventListener("input",()=>{clearTimeout(assignedFilterTimeout);assignedFilterTimeout=setTimeout(loadAssignedStudents,220);}));
     const plannerColors = {mint:"#dff2e6",blue:"#e2efff",peach:"#ffeadc",lavender:"#efe8ff",rose:"#ffe5eb",yellow:"#fff3c9"};
-    async function loadPlannerWeek() {
+    let previewRequest = 0;
+    let archiveRequest = 0;
+    async function loadPlannerWeek(savedId) {
+        const request = ++previewRequest;
         if (!plannerPicker?.value || !plannerWeek) return;
         const loading = document.createElement("p");
         loading.className = "consultant-article-hint";
@@ -818,8 +819,9 @@ const initConsultantApp = async () => {
 
         try {
             const url = `/api/consultations/study-sessions/?student=${encodeURIComponent(plannerPicker.value)}${currentWeekStartIso ? `&week_start=${currentWeekStartIso}` : ""}`;
-            const response = await fetch(url, { credentials: "same-origin" });
+            const response = await fetch(url, { credentials: "same-origin", cache: "no-store" });
             const data = await response.json();
+            if (request !== previewRequest) return;
             if (!response.ok) throw new Error(data.detail || "برنامه دریافت نشد.");
 
             // Update heading week title and status badge
@@ -830,10 +832,10 @@ const initConsultantApp = async () => {
                 const wLabel = currentWeekData ? currentWeekData.label : getShamsiWeekDate(currentWeekOffset).label;
                 weekTitle.textContent = `پیش‌نمایش برنامه: ${wLabel}`;
                 if (weekBadge) {
-                    if (currentWeekData?.is_current || currentWeekOffset === 0) {
+                    if (currentWeekData ? currentWeekData.is_current : currentWeekOffset === 0) {
                         weekBadge.className = "planner-week-badge";
                         weekBadge.textContent = "هفته جاری";
-                    } else if (currentWeekData?.is_past || currentWeekOffset < 0) {
+                    } else if (currentWeekData ? currentWeekData.is_past : currentWeekOffset < 0) {
                         weekBadge.className = "planner-week-badge is-past";
                         weekBadge.textContent = "هفته گذشته";
                     } else {
@@ -847,6 +849,7 @@ const initConsultantApp = async () => {
             const grid = document.createElement("div");
             grid.className = "planner-week-grid";
 
+            let savedCard;
             names.forEach((day, index) => {
                 const col = document.createElement("section");
                 col.className = "planner-day";
@@ -884,7 +887,7 @@ const initConsultantApp = async () => {
                         let result;
                         try { result = JSON.parse(text); } catch (err) { result = {}; }
                         if (!updateRes.ok) throw new Error(result.detail || "جابه‌جایی روز انجام نشد.");
-                        await loadPlannerWeek();
+                        await refreshPlan();
                     } catch (err) {
                         alert("خطا در جابه‌جایی برنامه: " + err.message);
                     }
@@ -905,6 +908,7 @@ const initConsultantApp = async () => {
                 rows.forEach((item) => {
                     const card = document.createElement("article");
                     card.className = "planner-session-card";
+                    if (savedId && item.id === savedId) savedCard = card;
                     card.draggable = true;
                     card.style.setProperty("--plan-color", plannerColors[item.color] || plannerColors.mint);
 
@@ -954,7 +958,7 @@ const initConsultantApp = async () => {
                             let result;
                             try { result = JSON.parse(text); } catch (err) { result = {}; }
                             if (!updRes.ok) throw new Error(result.detail || "انتقال سهمیه انجام نشد.");
-                            await loadPlannerWeek();
+                            await refreshPlan();
                         } catch (err) {
                             alert("خطا در انتقال سهمیه: " + err.message);
                             moveBtn.disabled = false;
@@ -982,7 +986,7 @@ const initConsultantApp = async () => {
                             let result;
                             try { result = JSON.parse(text); } catch (err) { result = {}; }
                             if (!delRes.ok) throw new Error(result.detail || "حذف سهمیه انجام نشد.");
-                            await loadPlannerWeek();
+                            await refreshPlan();
                         } catch (err) {
                             alert("خطا در حذف سهمیه: " + err.message);
                             deleteBtn.disabled = false;
@@ -1078,7 +1082,7 @@ const initConsultantApp = async () => {
                                         body: JSON.stringify({ weekday: targetWeekday })
                                     });
                                     if (!updateRes.ok) throw new Error("انتقال انجام نشد.");
-                                    await loadPlannerWeek();
+                                    await refreshPlan();
                                 } catch (err) {
                                     alert("خطا در جابه‌جایی درس: " + err.message);
                                 }
@@ -1118,13 +1122,24 @@ const initConsultantApp = async () => {
                     subject.textContent = item.subject;
 
                     const task = document.createElement("span");
-                    task.textContent = item.mode === "test"
-                        ? `${numberFa(item.test_count)} تست`
-                        : item.mode === "written"
-                        ? "حل تشریحی"
-                        : "مطالعهٔ درس‌نامه";
-
-                    if (item.mode !== "test" && item.test_count) task.textContent += ` · ${numberFa(item.test_count)} تست`;
+                    const wCount = Number(item.written_count || 0);
+                    const tCount = Number(item.test_count || 0);
+                    if (item.mode === "test") {
+                        task.textContent = `${numberFa(tCount)} تست`;
+                        if (wCount > 0) task.textContent += ` · ${numberFa(wCount)} تشریحی`;
+                    } else if (item.mode === "written") {
+                        const wShow = wCount > 0 ? wCount : tCount;
+                        task.textContent = wShow > 0 ? `حل تشریحی (${numberFa(wShow)} سوال)` : "حل تشریحی";
+                        if (wCount > 0 && tCount > 0) task.textContent += ` · ${numberFa(tCount)} تست`;
+                    } else if (item.mode === "video") {
+                        task.textContent = "ویدیو / کلاس";
+                        if (tCount > 0) task.textContent += ` · ${numberFa(tCount)} تست`;
+                        if (wCount > 0) task.textContent += ` · ${numberFa(wCount)} تشریحی`;
+                    } else {
+                        task.textContent = "مطالعهٔ درس‌نامه";
+                        if (tCount > 0) task.textContent += ` · ${numberFa(tCount)} تست`;
+                        if (wCount > 0) task.textContent += ` · ${numberFa(wCount)} تشریحی`;
+                    }
                     card.append(time, subject, task);
 
                     if (item.instructions) {
@@ -1140,8 +1155,13 @@ const initConsultantApp = async () => {
             });
 
             plannerWeek.replaceChildren(grid);
+            if (savedId) {
+                if (savedCard) savedCard.scrollIntoView({ block: "nearest" });
+                else document.getElementById("planner-form-message").textContent =
+                    "برنامه ذخیره شد، اما در پیش‌نمایش پیدا نشد. صفحه را دوباره بارگذاری کنید.";
+            }
         } catch (error) {
-            plannerWeek.textContent = error.message;
+            if (request === previewRequest) plannerWeek.textContent = error.message;
         }
     }
 
@@ -1752,16 +1772,21 @@ const initConsultantApp = async () => {
         }
     }
 
+    function refreshPlan(savedId) {
+        return Promise.all([loadPlannerWeek(savedId), loadStudentWeeksArchive(plannerPicker.value)]);
+    }
+
     plannerPicker?.addEventListener("change", () => {
-        loadPlannerWeek();
-        loadStudyReports();
+        const student = plannerStudents.find(item => String(item.student_id) === plannerPicker.value);
+        if (student) openStudentDossier(student);
+        else closeStudentDossier();
     });
 
     plannerForm?.addEventListener("submit", async (event) => {
         event.preventDefault();
         const message = document.getElementById("planner-form-message");
         const studentId = plannerPicker?.value;
-        if (!studentId) {
+        if (!studentId || studentId !== String(currentDossierStudent?.student_id)) {
             message.textContent = "اول دانش‌آموز را انتخاب کنید.";
             return;
         }
@@ -1770,7 +1795,6 @@ const initConsultantApp = async () => {
         message.textContent = "در حال ذخیره…";
 
         try {
-            const csrfToken = await getFreshCsrfToken();
             const payload = Object.fromEntries(new FormData(plannerForm));
             payload.student_id = Number(studentId);
 
@@ -1784,6 +1808,7 @@ const initConsultantApp = async () => {
                 return;
             }
 
+            const csrfToken = await getFreshCsrfToken();
             const response = await fetch("/api/consultations/study-sessions/create/", {
                 method: "POST",
                 credentials: "same-origin",
@@ -1801,15 +1826,20 @@ const initConsultantApp = async () => {
 
             if (!response.ok) throw new Error(result.detail || "ذخیره برنامه انجام نشد.");
 
+            if (plannerPicker.value !== studentId) return;
+            if (currentWeekStartIso !== payload.week_start_date) {
+                message.textContent = "برنامه برای هفتهٔ انتخاب‌شده هنگام ثبت ذخیره شد.";
+                await refreshPlan();
+                return;
+            }
             message.textContent = "سهمیهٔ مطالعه به برنامهٔ دانش‌آموز اضافه شد.";
             plannerForm.reset();
             const colors = plannerForm.elements.color;
             colors.selectedIndex = (Array.from(colors.options).findIndex(o => o.value === payload.color) + 1) % colors.length;
             document.getElementById("curriculumResetBtn")?.click();
-            await loadPlannerWeek();
-            await loadStudyReports();
+            await refreshPlan(result.id);
         } catch (error) {
-            message.textContent = error.message;
+            if (plannerPicker.value === studentId) message.textContent = error.message;
         } finally {
             if (button) button.disabled = false;
         }
@@ -2023,16 +2053,18 @@ const initConsultantApp = async () => {
         return card;
     }
 
+    let assignmentRequest = 0;
     async function loadAssignedStudents() {
+        const request = ++assignmentRequest;
         const target = document.getElementById("consultant-assigned-list");
         const dashboardList = document.getElementById("consultant-dashboard-students-list");
-        if (!target) return;
-        const selectedStudentId = document.getElementById("planner-student")?.value || "";
+        if (!target || !consultantId) return;
         try {
             const response = await fetch(`/api/consultations/requests/?_t=${Date.now()}`, { credentials: "same-origin", cache: "no-store" });
             const data = await response.json();
             if (!response.ok) throw new Error(data.detail || "دریافت دانش‌آموزان انجام نشد.");
             
+            if (request !== assignmentRequest) return;
             target.replaceChildren();
             if (dashboardList) dashboardList.replaceChildren();
 
@@ -2041,27 +2073,20 @@ const initConsultantApp = async () => {
             const statStudents = document.getElementById("consultant-stat-students");
             if (roomTarget) roomTarget.replaceChildren();
 
-            plannerStudents = data.results || [];
+            plannerStudents = (data.results || []).filter(item =>
+                item.status === "approved" && item.assigned_consultant_id === consultantId
+            );
             if (roomCount) roomCount.textContent = `${numberFa(plannerStudents.length)} اتاق`;
             if (statStudents) statStudents.textContent = numberFa(plannerStudents.length);
 
-            const picker = document.getElementById("planner-student");
-            if (picker) {
-                if (picker.tagName === "SELECT") {
-                    picker.replaceChildren();
-                    if (!plannerStudents.length) {
-                        picker.add(new Option("هنوز دانش‌آموزی تخصیص داده نشده", ""));
-                        picker.disabled = true;
-                    } else {
-                        picker.disabled = false;
-                        picker.add(new Option("دانش‌آموز را انتخاب کنید", ""));
-                        plannerStudents.forEach((item) => picker.add(new Option(item.student_name, item.student_id)));
-                        if (plannerStudents.some(item => String(item.student_id) === selectedStudentId)) picker.value = selectedStudentId;
-                    }
-                } else {
-                    if (selectedStudentId) picker.value = selectedStudentId;
-                }
+            const selected = plannerPicker.value;
+            plannerPicker.replaceChildren(new Option("دانش‌آموز را انتخاب کنید", ""));
+            for (const student of plannerStudents) {
+                plannerPicker.add(new Option(student.student_name, student.student_id));
             }
+            plannerPicker.disabled = !plannerStudents.length;
+            plannerPicker.value = selected;
+            if (selected && !plannerPicker.value) closeStudentDossier();
 
             const search = normalizeDigits((document.getElementById("consultant-student-search")?.value || "").trim()).toLocaleLowerCase("fa");
             const grade = document.getElementById("consultant-student-grade")?.value || "";
@@ -2160,9 +2185,19 @@ const initConsultantApp = async () => {
         }
     }
 
-    async function openStudentDossier(student, updateHash = true, activeTab = "planner") {
+    function openStudentDossier(student, updateHash = true, activeTab = "planner") {
+        if (!plannerStudents.includes(student)) return;
+        if (currentDossierStudent?.student_id !== student.student_id) {
+            ++previewRequest;
+            plannerWeek.replaceChildren();
+            studentWeeksArchive = [];
+            const week = getShamsiWeekDate(currentWeekOffset);
+            document.getElementById("dossierWeekSelect").replaceChildren(new Option(week.label, currentWeekStartIso));
+            document.getElementById("archiveModalList")?.replaceChildren();
+            plannerForm.reset();
+            document.getElementById("planner-form-message").textContent = "";
+        }
         currentDossierStudent = student;
-        if (!student) return;
 
         // Hide all views, display student dossier
         const allViewIds = [
@@ -2258,13 +2293,15 @@ const initConsultantApp = async () => {
 
         window.scrollTo({ top: 0, behavior: "smooth" });
 
-        await loadStudentWeeksArchive(student.student_id);
-        loadPlannerWeek();
+        refreshPlan();
         loadStudyReports();
     }
 
     function closeStudentDossier() {
         currentDossierStudent = null;
+        plannerPicker.value = "";
+        ++previewRequest;
+        ++archiveRequest;
         history.pushState(null, "", "#students");
         showPage("students");
     }
@@ -2523,7 +2560,7 @@ const initConsultantApp = async () => {
     }
 
     function getShamsiWeekDate(offset = 0) {
-        const now = new Date();
+        const now = new Date(new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Tehran" }) + "T12:00:00");
         const jsDay = now.getDay();
         const iranDay = (jsDay + 1) % 7;
         const sat = new Date(now);
@@ -2563,17 +2600,18 @@ const initConsultantApp = async () => {
     }
 
     async function loadStudentWeeksArchive(studentId) {
+        const request = ++archiveRequest;
         if (!studentId) return;
         const weekSelect = document.getElementById("dossierWeekSelect");
-        const weekStartHidden = document.getElementById("planner-week-start-hidden");
         const statTotalSessions = document.getElementById("archiveStatTotalSessions");
         const statTotalWeeks = document.getElementById("archiveStatTotalWeeks");
         const statFirstWeek = document.getElementById("archiveStatFirstWeek");
         const archiveList = document.getElementById("archiveModalList");
 
         try {
-            const res = await fetch(`/api/consultations/study-sessions/weeks/?student=${encodeURIComponent(studentId)}`, { credentials: "same-origin" });
+            const res = await fetch(`/api/consultations/study-sessions/weeks/?student=${encodeURIComponent(studentId)}`, { credentials: "same-origin", cache: "no-store" });
             const data = await res.json();
+            if (request !== archiveRequest || String(studentId) !== plannerPicker.value) return;
             if (!res.ok) throw new Error(data.detail || "دریافت آرشیو هفته‌ها انجام نشد.");
 
             studentWeeksArchive = data.results || [];
@@ -2597,16 +2635,10 @@ const initConsultantApp = async () => {
                     weekSelect.appendChild(opt);
                 });
 
-                // Default selection: current week or currently selected week
-                let targetWeek = studentWeeksArchive.find(w => w.week_start === currentWeekStartIso);
-                if (!targetWeek) {
-                    targetWeek = studentWeeksArchive.find(w => w.is_current) || studentWeeksArchive[0];
+                if (!studentWeeksArchive.some(w => w.week_start === currentWeekStartIso)) {
+                    weekSelect.add(new Option(getShamsiWeekDate(currentWeekOffset).label, currentWeekStartIso));
                 }
-                if (targetWeek) {
-                    currentWeekStartIso = targetWeek.week_start;
-                    weekSelect.value = targetWeek.week_start;
-                    if (weekStartHidden) weekStartHidden.value = currentWeekStartIso;
-                }
+                weekSelect.value = currentWeekStartIso;
             }
 
             // Render modal list items
@@ -2663,17 +2695,16 @@ const initConsultantApp = async () => {
                     item.append(info, action);
 
                     item.addEventListener("click", () => {
-                        currentWeekStartIso = w.week_start;
-                        if (weekSelect) weekSelect.value = w.week_start;
-                        if (weekStartHidden) weekStartHidden.value = currentWeekStartIso;
                         closeArchiveModal();
-                        loadPlannerWeek();
+                        weekSelect.value = w.week_start;
+                        weekSelect.dispatchEvent(new Event("change"));
                     });
 
                     archiveList.appendChild(item);
                 });
             }
         } catch (err) {
+            if (request !== archiveRequest) return;
             console.error("Failed to load student weeks archive:", err);
             if (archiveList) showHintText(archiveList, err.message || "خطا در دریافت آرشیو هفته‌ها");
         }
@@ -2691,15 +2722,113 @@ const initConsultantApp = async () => {
         const weekStartHidden = document.getElementById("planner-week-start-hidden");
         if (!weekSelect) return;
 
+        const pdfModalBackdrop = document.getElementById("pdfExportModalBackdrop");
+        const pdfModalCloseBtn = document.getElementById("pdfExportModalCloseBtn");
+        const pdfCancelBtn = document.getElementById("pdfExportCancelBtn");
+        const pdfConfirmBtn = document.getElementById("pdfExportConfirmBtn");
+        const pdfExamChips = document.querySelectorAll("#pdfExamChoices .pdf-exam-chip");
+        const pdfPreviewTitle = document.getElementById("pdfExamPreviewTitle");
+        const pdfPreviewDate = document.getElementById("pdfExamPreviewDate");
+        const pdfPreviewBullets = document.getElementById("pdfExamPreviewBullets");
+        const pdfCustomNote = document.getElementById("pdfExamCustomNote");
+        let selectedPdfExam = "";
+
+        function setActiveExamChip(code) {
+            selectedPdfExam = code || "";
+            pdfExamChips.forEach((chip) => {
+                chip.classList.toggle("is-active", chip.dataset.exam === selectedPdfExam);
+            });
+        }
+
+        async function loadExamPlanPreview(examCode = "") {
+            if (!plannerPicker?.value) return;
+            if (pdfPreviewTitle) pdfPreviewTitle.textContent = "در حال دریافت برنامه راهبردی…";
+            if (pdfPreviewDate) pdfPreviewDate.textContent = "";
+            if (pdfPreviewBullets) pdfPreviewBullets.replaceChildren();
+            try {
+                const params = new URLSearchParams({
+                    student: plannerPicker.value,
+                    week_start: currentWeekStartIso || "",
+                });
+                if (examCode) params.set("exam", examCode);
+                const res = await fetch(`/api/consultations/exam-plan/?${params.toString()}`, {
+                    credentials: "same-origin",
+                    cache: "no-store",
+                });
+                if (!res.ok) throw new Error("خطا در دریافت برنامه راهبردی");
+                const data = await res.json();
+                const plan = data.plan || {};
+                if (!examCode && data.saved_exam) {
+                    setActiveExamChip(data.saved_exam);
+                } else if (!examCode && !selectedPdfExam) {
+                    setActiveExamChip("kanoon");
+                }
+                if (pdfPreviewTitle) pdfPreviewTitle.textContent = plan.exam_name || "برنامه راهبردی آزمون";
+                if (pdfPreviewDate) pdfPreviewDate.textContent = plan.next_exam_date || "";
+                if (pdfPreviewBullets) {
+                    const frag = document.createDocumentFragment();
+                    (plan.bullets || []).forEach((b) => {
+                        const li = document.createElement("li");
+                        li.textContent = b;
+                        frag.appendChild(li);
+                    });
+                    pdfPreviewBullets.replaceChildren(frag);
+                }
+            } catch {
+                if (pdfPreviewTitle) pdfPreviewTitle.textContent = "انتخاب آزمون انجام شد";
+                if (pdfPreviewBullets) {
+                    const li = document.createElement("li");
+                    li.textContent = "برنامه راهبردی و تحلیل نموداری هنگام ساخت PDF درج خواهد شد.";
+                    pdfPreviewBullets.replaceChildren(li);
+                }
+            }
+        }
+
+        function closePdfModal() {
+            if (pdfModalBackdrop) pdfModalBackdrop.style.display = "none";
+        }
+
+        pdfExamChips.forEach((chip) => {
+            chip.addEventListener("click", () => {
+                const code = chip.dataset.exam || "kanoon";
+                setActiveExamChip(code);
+                loadExamPlanPreview(code);
+            });
+        });
+
+        pdfModalCloseBtn?.addEventListener("click", closePdfModal);
+        pdfCancelBtn?.addEventListener("click", closePdfModal);
+        pdfModalBackdrop?.addEventListener("click", (e) => {
+            if (e.target === pdfModalBackdrop) closePdfModal();
+        });
+
+        pdfConfirmBtn?.addEventListener("click", async () => {
+            if (!plannerPicker?.value) return;
+            const chosenExam = selectedPdfExam || "none";
+            await window.PayehPlannerPdf?.download(pdfConfirmBtn, {
+                studentId: plannerPicker.value,
+                weekStart: currentWeekStartIso,
+                exam: chosenExam,
+                examNote: (pdfCustomNote?.value || "").trim(),
+            });
+            closePdfModal();
+        });
+
         pdfExportBtn?.addEventListener("click", () => {
             if (!plannerPicker?.value) {
                 alert("لطفاً ابتدا یک دانش‌آموز را انتخاب کنید.");
                 return;
             }
-            window.PayehPlannerPdf?.download(pdfExportBtn, {
-                studentId: plannerPicker.value,
-                weekStart: currentWeekStartIso,
-            });
+            if (!pdfModalBackdrop) {
+                window.PayehPlannerPdf?.download(pdfExportBtn, {
+                    studentId: plannerPicker.value,
+                    weekStart: currentWeekStartIso,
+                });
+                return;
+            }
+            setActiveExamChip("");
+            pdfModalBackdrop.style.display = "flex";
+            loadExamPlanPreview("");
         });
 
         archiveBtn?.addEventListener("click", openArchiveModal);
@@ -2708,76 +2837,30 @@ const initConsultantApp = async () => {
             if (e.target === archiveBackdrop) closeArchiveModal();
         });
 
-        function populateFallbackWeekSelect() {
-            weekSelect.innerHTML = "";
-            const offsets = [-1, 0, 1, 2, 3, 4];
-            offsets.forEach(off => {
-                const w = getShamsiWeekDate(off);
-                const opt = new Option(w.label, w.satIso);
-                if (off === currentWeekOffset) opt.selected = true;
-                weekSelect.appendChild(opt);
-            });
-            const currentW = getShamsiWeekDate(currentWeekOffset);
-            currentWeekStartIso = currentW.satIso;
-            if (weekStartHidden) weekStartHidden.value = currentWeekStartIso;
+        function selectWeek(offset) {
+            currentWeekOffset = offset;
+            const week = getShamsiWeekDate(offset);
+            currentWeekStartIso = week.satIso;
+            if (![...weekSelect.options].some(option => option.value === week.satIso)) {
+                weekSelect.add(new Option(week.label, week.satIso));
+            }
+            weekSelect.value = week.satIso;
+            weekStartHidden.value = week.satIso;
+            loadPlannerWeek();
         }
 
-        populateFallbackWeekSelect();
-
+        selectWeek(0);
         weekSelect.addEventListener("change", () => {
-            currentWeekStartIso = weekSelect.value;
-            if (weekStartHidden) weekStartHidden.value = currentWeekStartIso;
-            loadPlannerWeek();
+            selectWeek(Math.round((Date.parse(weekSelect.value) - Date.parse(getShamsiWeekDate(0).satIso)) / 604800000));
         });
-
-        prevBtn?.addEventListener("click", () => {
-            if (studentWeeksArchive && studentWeeksArchive.length > 0) {
-                const currentIdx = studentWeeksArchive.findIndex(w => w.week_start === currentWeekStartIso);
-                if (currentIdx > 0) {
-                    const prevWeek = studentWeeksArchive[currentIdx - 1];
-                    currentWeekStartIso = prevWeek.week_start;
-                    weekSelect.value = prevWeek.week_start;
-                    if (weekStartHidden) weekStartHidden.value = currentWeekStartIso;
-                    loadPlannerWeek();
-                    return;
-                }
-            }
-            currentWeekOffset -= 1;
-            populateFallbackWeekSelect();
-            loadPlannerWeek();
-        });
-
-        nextBtn?.addEventListener("click", () => {
-            if (studentWeeksArchive && studentWeeksArchive.length > 0) {
-                const currentIdx = studentWeeksArchive.findIndex(w => w.week_start === currentWeekStartIso);
-                if (currentIdx !== -1 && currentIdx < studentWeeksArchive.length - 1) {
-                    const nextWeek = studentWeeksArchive[currentIdx + 1];
-                    currentWeekStartIso = nextWeek.week_start;
-                    weekSelect.value = nextWeek.week_start;
-                    if (weekStartHidden) weekStartHidden.value = currentWeekStartIso;
-                    loadPlannerWeek();
-                    return;
-                }
-            }
-            currentWeekOffset += 1;
-            populateFallbackWeekSelect();
-            loadPlannerWeek();
-        });
+        prevBtn?.addEventListener("click", () => selectWeek(currentWeekOffset - 1));
+        nextBtn?.addEventListener("click", () => selectWeek(currentWeekOffset + 1));
 
         copyBtn?.addEventListener("click", async () => {
-            if (!plannerPicker?.value) return;
-            const currentIdx = studentWeeksArchive.findIndex(w => w.week_start === currentWeekStartIso);
-            let nextSatIso = "";
-            let nextLabel = "";
-            if (currentIdx !== -1 && currentIdx < studentWeeksArchive.length - 1) {
-                const nextW = studentWeeksArchive[currentIdx + 1];
-                nextSatIso = nextW.week_start;
-                nextLabel = nextW.label;
-            } else {
-                const computed = getShamsiWeekDate(currentWeekOffset + 1);
-                nextSatIso = computed.satIso;
-                nextLabel = computed.label;
-            }
+            const studentId = plannerPicker.value;
+            if (!studentId || studentId !== String(currentDossierStudent?.student_id)) return;
+            const offset = currentWeekOffset;
+            const { satIso: nextSatIso, label: nextLabel } = getShamsiWeekDate(offset + 1);
 
             if (!confirm(`آیا مایلید تمام جلسات این هفته به هفته بعد (${nextLabel}) کپی شوند؟`)) return;
 
@@ -2786,7 +2869,8 @@ const initConsultantApp = async () => {
             copyBtn.innerHTML = "<span>در حال کپی برنامه…</span>";
 
             try {
-                const res = await fetch(`/api/consultations/study-sessions/?student=${encodeURIComponent(plannerPicker.value)}&week_start=${currentWeekStartIso}`, { credentials: "same-origin" });
+                const res = await fetch(`/api/consultations/study-sessions/?student=${encodeURIComponent(studentId)}&week_start=${currentWeekStartIso}`, { credentials: "same-origin", cache: "no-store" });
+                if (!res.ok) throw new Error("دریافت برنامه انجام نشد.");
                 const data = await res.json();
                 const currentSessions = data.results || [];
                 if (!currentSessions.length) {
@@ -2798,30 +2882,32 @@ const initConsultantApp = async () => {
                 let copiedCount = 0;
                 for (const sess of currentSessions) {
                     const payload = {
-                        student_id: Number(plannerPicker.value),
+                        student_id: Number(studentId),
                         weekday: sess.weekday,
                         planned_minutes: sess.planned_minutes,
                         subject: sess.subject,
                         mode: sess.mode,
                         test_count: sess.test_count,
+                        written_count: sess.written_count || 0,
                         instructions: sess.instructions || "",
                         color: sess.color || "mint",
                         week_start_date: nextSatIso
                     };
-                    await fetch("/api/consultations/study-sessions/create/", {
+                    const saved = await fetch("/api/consultations/study-sessions/create/", {
                         method: "POST",
                         credentials: "same-origin",
                         headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
                         body: JSON.stringify(payload)
                     });
+                    if (!saved.ok) throw new Error(`فقط ${numberFa(copiedCount)} سهمیه کپی شد.`);
                     copiedCount++;
                 }
 
                 alert(`${numberFa(copiedCount)} سهمیه با موفقیت به هفته بعد کپی شد.`);
-                await loadStudentWeeksArchive(Number(plannerPicker.value));
-                currentWeekStartIso = nextSatIso;
-                if (weekSelect) weekSelect.value = nextSatIso;
-                await loadPlannerWeek();
+                if (plannerPicker.value === studentId && offset === currentWeekOffset) {
+                    selectWeek(offset + 1);
+                    await loadStudentWeeksArchive(studentId);
+                }
             } catch (err) {
                 alert("خطا در کپی برنامه: " + err.message);
             } finally {
@@ -3130,6 +3216,7 @@ const initConsultantApp = async () => {
 
     initCurriculumSelector();
     initWeekNavigator();
+    loadAssignedStudents();
     showPage(location.hash.slice(1) || "dashboard");
 };
 

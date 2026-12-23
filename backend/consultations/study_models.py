@@ -4,7 +4,12 @@ from django.db import models
 from django.utils import timezone
 
 class StudySession(models.Model):
-    MODES = (("test", "تست"), ("written", "تشریحی"), ("study", "مطالعه"))
+    MODES = (
+        ("test", "تست"),
+        ("written", "تشریحی"),
+        ("study", "مطالعه"),
+        ("video", "ویدیو / کلاس"),
+    )
     student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="study_sessions")
     consultant = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="created_study_sessions")
     weekday = models.PositiveSmallIntegerField(help_text="شنبه=۰ تا جمعه=۶")
@@ -13,6 +18,7 @@ class StudySession(models.Model):
     subject = models.CharField(max_length=150)
     mode = models.CharField(max_length=12, choices=MODES, default="study")
     test_count = models.PositiveSmallIntegerField(default=0)
+    written_count = models.PositiveSmallIntegerField(default=0, help_text="تعداد سوالات تشریحی")
     instructions = models.CharField(max_length=500, blank=True)
     planned_minutes = models.PositiveSmallIntegerField(default=60, help_text="مدت مطالعه در روز به دقیقه")
     color = models.CharField(max_length=20, default="mint")

@@ -1,6 +1,7 @@
 """Vector RTL Persian PDF exporter for weekly study schedules."""
 from datetime import date, timedelta
 from io import BytesIO
+import math
 from pathlib import Path
 
 import arabic_reshaper
@@ -13,6 +14,14 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
+
+from .exam_plans import (
+    HEYVA_SOURCE_LABEL,
+    extract_base_subject,
+    get_exam_strategic_plan,
+    is_video_session,
+    lookup_konkoor_timing,
+)
 
 WEEKDAY_NAMES = ("شنبه", "یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه")
 JALALI_MONTHS = (
@@ -161,6 +170,370 @@ def format_duration_persian(minutes: int) -> str:
     return f"{to_persian_digits(m)} دقیقه"
 
 
+def format_seconds_persian(seconds: float | int) -> str:
+    sec = max(0, int(round(seconds or 0)))
+    if sec == 0:
+        return "—"
+    m, s = divmod(sec, 60)
+    if m > 0 and s > 0:
+        return f"{to_persian_digits(m)} دقیقه و {to_persian_digits(s)} ثانیه"
+    if m > 0:
+        return f"{to_persian_digits(m)} دقیقه"
+    return f"{to_persian_digits(s)} ثانیه"
+
+
+def _format_pct_persian(pct: float) -> str:
+    val = max(0.0, min(100.0, float(pct or 0.0)))
+    if val > 0 and abs(val - round(val)) >= 0.05:
+        return f"{to_persian_digits(f'{val:.1f}')}٪"
+    return f"{to_persian_digits(int(round(val)))}٪"
+
+
+def _format_duration_short(minutes: int) -> str:
+    mins = max(0, int(minutes or 0))
+    if mins == 0:
+        return "۰ دقیقه"
+    h, m = divmod(mins, 60)
+    if h > 0 and m > 0:
+        return f"{to_persian_digits(h)}:{to_persian_digits(f'{m:02d}')} ساعت"
+    if h > 0:
+        return f"{to_persian_digits(h)} ساعت"
+    return f"{to_persian_digits(m)} دقیقه"
+
+
+def compute_weekly_analytics(sessions, student) -> dict:
+    """Compute per-subject shares, video vs non-video split, test/written counts, and Konkoor timing comparison."""
+    sessions_list = list(sessions or [])
+    major = (getattr(student, "major", "") or "").strip()
+
+    total_minutes = 0
+    video_minutes = 0
+    non_video_minutes = 0
+    mode_minutes = {"test": 0, "written": 0, "study": 0, "video": 0}
+    total_tests = 0
+    total_written = 0
+    total_q_minutes = 0
+
+    buckets: dict[str, dict] = {}
+    for sess in sessions_list:
+        mins = max(0, int(getattr(sess, "planned_minutes", 0) or 0))
+        mode = (getattr(sess, "mode", "study") or "study").strip().lower()
+        raw_tests = max(0, int(getattr(sess, "test_count", 0) or 0))
+        raw_written = max(0, int(getattr(sess, "written_count", 0) or 0))
+
+        if mode == "written" and raw_written == 0:
+            s_tests = 0
+            s_written = raw_tests
+        else:
+            s_tests = raw_tests
+            s_written = raw_written
+
+        is_vid = is_video_session(sess)
+        total_minutes += mins
+        if is_vid:
+            video_minutes += mins
+            mode_minutes["video"] += mins
+        else:
+            non_video_minutes += mins
+            mode_minutes[mode if mode in {"test", "written", "study"} else "study"] += mins
+
+        total_tests += s_tests
+        total_written += s_written
+        has_questions = (s_tests + s_written) > 0
+        if has_questions:
+            total_q_minutes += mins
+
+        base_name = extract_base_subject(getattr(sess, "subject", "") or "")
+        bucket = buckets.get(base_name)
+        if not bucket:
+            color_key = getattr(sess, "color", "") or ""
+            if color_key not in PLANNER_COLORS:
+                color_key = COLOR_KEYS[len(buckets) % len(COLOR_KEYS)]
+            bucket = {
+                "subject": base_name,
+                "minutes": 0,
+                "video_minutes": 0,
+                "non_video_minutes": 0,
+                "test_count": 0,
+                "written_count": 0,
+                "question_minutes": 0,
+                "session_count": 0,
+                "color_key": color_key,
+            }
+            buckets[base_name] = bucket
+
+        bucket["minutes"] += mins
+        bucket["session_count"] += 1
+        if is_vid:
+            bucket["video_minutes"] += mins
+        else:
+            bucket["non_video_minutes"] += mins
+        bucket["test_count"] += s_tests
+        bucket["written_count"] += s_written
+        if has_questions:
+            bucket["question_minutes"] += mins
+
+    # Sort subjects by minutes descending, then assign distinct accents when duplicates appear
+    subjects = sorted(buckets.values(), key=lambda x: (-x["minutes"], x["subject"]))
+    palette_order = ("blue", "mint", "peach", "lavender", "rose", "yellow")
+    used_colors: set[str] = set()
+    for idx, item in enumerate(subjects):
+        ck = item["color_key"]
+        if ck in used_colors and len(used_colors) < len(palette_order):
+            for alt in palette_order:
+                if alt not in used_colors:
+                    ck = alt
+                    break
+        used_colors.add(ck)
+        item["color_key"] = ck
+        item["palette"] = PLANNER_COLORS[ck]
+        item["percent"] = (item["minutes"] * 100.0 / total_minutes) if total_minutes > 0 else 0.0
+        total_q = item["test_count"] + item["written_count"]
+        item["total_questions"] = total_q
+        item["planned_sec_per_q"] = (item["question_minutes"] * 60.0 / total_q) if total_q > 0 else 0.0
+        item["planned_time_display"] = format_seconds_persian(item["planned_sec_per_q"]) if total_q > 0 else "—"
+        item["konkoor"] = lookup_konkoor_timing(item["subject"], major)
+
+    video_pct = (video_minutes * 100.0 / total_minutes) if total_minutes > 0 else 0.0
+    non_video_pct = (100.0 - video_pct) if total_minutes > 0 else 0.0
+    total_questions = total_tests + total_written
+    avg_sec_per_q = (total_q_minutes * 60.0 / total_questions) if total_questions > 0 else 0.0
+
+    return {
+        "total_minutes": total_minutes,
+        "video_minutes": video_minutes,
+        "video_pct": video_pct,
+        "non_video_minutes": non_video_minutes,
+        "non_video_pct": non_video_pct,
+        "mode_minutes": mode_minutes,
+        "total_tests": total_tests,
+        "total_written": total_written,
+        "total_questions": total_questions,
+        "avg_sec_per_q": avg_sec_per_q,
+        "avg_time_display": format_seconds_persian(avg_sec_per_q) if total_questions > 0 else "—",
+        "subjects": subjects,
+    }
+
+
+def _draw_donut_chart(
+    c: canvas.Canvas,
+    cx: float,
+    cy: float,
+    outer_r: float,
+    inner_r: float,
+    segments: list[tuple[float, str]],
+    center_top: str,
+    center_sub: str,
+    font_reg: str,
+    font_bold: str,
+):
+    """Draw a crisp vector donut chart using ReportLab pie wedges + inner white hole."""
+    valid = [(max(0.0, float(v)), col) for v, col in segments if float(v) > 0]
+    total = sum(v for v, _ in valid)
+
+    if total <= 0:
+        c.setFillColor(colors.HexColor("#e2e8f0"))
+        c.circle(cx, cy, outer_r, stroke=0, fill=1)
+    else:
+        angle = 90.0  # start at 12 o'clock clockwise
+        for val, col_hex in valid:
+            sweep = (val / total) * 360.0
+            if sweep >= 359.9:
+                c.setFillColor(colors.HexColor(col_hex))
+                c.circle(cx, cy, outer_r, stroke=0, fill=1)
+                break
+            p = c.beginPath()
+            p.moveTo(cx, cy)
+            steps = max(4, int(math.ceil(sweep / 4.0)))
+            for i in range(steps + 1):
+                deg = angle - (sweep * i / steps)
+                rad = math.radians(deg)
+                p.lineTo(cx + outer_r * math.cos(rad), cy + outer_r * math.sin(rad))
+            p.close()
+            c.setFillColor(colors.HexColor(col_hex))
+            c.setStrokeColor(colors.white)
+            c.setLineWidth(1.2)
+            c.drawPath(p, stroke=1, fill=1)
+            angle -= sweep
+
+    # Punch inner hole cleanly
+    c.setFillColor(colors.white)
+    c.setStrokeColor(colors.HexColor("#f1f5f9"))
+    c.setLineWidth(0.6)
+    c.circle(cx, cy, inner_r, stroke=1, fill=1)
+
+    if center_top:
+        c.setFillColor(colors.HexColor("#0f172a"))
+        c.setFont(font_bold, 10.5)
+        c.drawCentredString(cx, cy + 2.0, shape_rtl(center_top))
+    if center_sub:
+        c.setFillColor(colors.HexColor("#64748b"))
+        c.setFont(font_reg, 6.8)
+        c.drawCentredString(cx, cy - 9.0, shape_rtl(center_sub))
+
+
+def _draw_page_footer(c, page_w, margin_x, margin_bottom, generated_str, page_idx, total_pages, font_reg):
+    c.setFillColor(colors.HexColor("#64748b"))
+    c.setFont(font_reg, 7.8)
+    c.drawRightString(page_w - margin_x, margin_bottom, shape_rtl(generated_str))
+    c.drawString(
+        margin_x,
+        margin_bottom,
+        shape_rtl(f"صفحه {to_persian_digits(page_idx)} از {to_persian_digits(total_pages)}"),
+    )
+
+
+def _draw_analytics_header(
+    c,
+    page_w,
+    page_h,
+    margin_x,
+    margin_top,
+    usable_w,
+    header_h,
+    logo_reader,
+    title_str,
+    meta_line,
+    week_range_text,
+    exam_name,
+    font_reg,
+    font_bold,
+):
+    hdr_y = page_h - margin_top - header_h
+    c.setFillColor(colors.HexColor("#f8fafc"))
+    c.setStrokeColor(colors.HexColor("#dbe5f0"))
+    c.setLineWidth(1)
+    c.roundRect(margin_x, hdr_y, usable_w, header_h, 10, stroke=1, fill=1)
+
+    c.setFillColor(colors.HexColor("#0b3dff"))
+    c.roundRect(margin_x + usable_w - 5.0, hdr_y + 6.0, 4.0, header_h - 12.0, 2, stroke=0, fill=1)
+
+    text_right_edge = margin_x + usable_w - 14.0
+    if logo_reader is not None:
+        iw, ih = logo_reader.getSize()
+        target_h = 32.0
+        target_w = (iw / ih) * target_h if ih else 54.0
+        logo_x = margin_x + usable_w - 14.0 - target_w
+        logo_y = hdr_y + (header_h - target_h) / 2.0
+        c.drawImage(logo_reader, logo_x, logo_y, width=target_w, height=target_h, mask="auto")
+        text_right_edge = logo_x - 10.0
+
+    c.setFillColor(colors.HexColor("#0f172a"))
+    c.setFont(font_bold, 12.5)
+    c.drawRightString(text_right_edge, hdr_y + header_h - 21.0, shape_rtl(title_str))
+
+    c.setFillColor(colors.HexColor("#334155"))
+    c.setFont(font_reg, 8.8)
+    c.drawRightString(text_right_edge, hdr_y + header_h - 37.5, shape_rtl(meta_line))
+
+    left_x = margin_x + 12.0
+    week_pill_text = shape_rtl(week_range_text)
+    week_pill_w = min(285.0, max(165.0, pdfmetrics.stringWidth(week_pill_text, font_bold, 8.2) + 18.0))
+    c.setFillColor(colors.HexColor("#eaf1ff"))
+    c.setStrokeColor(colors.HexColor("#bfdbfe"))
+    c.setLineWidth(0.75)
+    c.roundRect(left_x, hdr_y + header_h - 24.5, week_pill_w, 17.5, 6, stroke=1, fill=1)
+    c.setFillColor(colors.HexColor("#0834d6"))
+    c.setFont(font_bold, 8.2)
+    c.drawCentredString(left_x + week_pill_w / 2.0, hdr_y + header_h - 18.5, week_pill_text)
+
+    if exam_name:
+        c.setFillColor(colors.HexColor("#475569"))
+        c.setFont(font_bold, 7.8)
+        c.drawString(left_x + 2.0, hdr_y + 10.5, shape_rtl(f"آزمون هدف: {exam_name}"))
+
+    return hdr_y
+
+
+def _draw_exam_strategy_card(c, x, top_y, w, exam_plan: dict, font_reg: str, font_bold: str) -> float:
+    """Render the strategic exam plan card (Kanoon/Maze) and return the drawn height."""
+    inner_w = w - 26.0
+    bullet_lines_all = []
+    for b in exam_plan.get("bullets") or []:
+        bullet_lines_all.extend(wrap_rtl_lines(f"• {b}", font_reg, 7.8, inner_w, max_lines=2))
+    note_lines = []
+    if exam_plan.get("custom_note"):
+        note_lines = wrap_rtl_lines(
+            f"یادداشت مشاور برای آزمون: {exam_plan['custom_note']}",
+            font_bold,
+            7.9,
+            inner_w,
+            max_lines=3,
+        )
+
+    header_strip_h = 23.0
+    meta_h = 14.0
+    bullets_h = len(bullet_lines_all) * 10.6
+    note_h = (len(note_lines) * 10.8 + 6.0) if note_lines else 0.0
+    total_h = header_strip_h + meta_h + bullets_h + note_h + 10.0
+    by = top_y - total_h
+
+    c.setFillColor(colors.HexColor("#f8fafc"))
+    c.setStrokeColor(colors.HexColor("#c7d9ff"))
+    c.setLineWidth(0.9)
+    c.roundRect(x, by, w, total_h, 9, stroke=1, fill=1)
+
+    # Header band
+    c.setFillColor(colors.HexColor("#eef4ff"))
+    c.roundRect(x + 1.0, top_y - header_strip_h, w - 2.0, header_strip_h - 1.0, 8, stroke=0, fill=1)
+    c.setStrokeColor(colors.HexColor("#dbe5f0"))
+    c.line(x, top_y - header_strip_h, x + w, top_y - header_strip_h)
+
+    # Title on right
+    c.setFillColor(colors.HexColor("#0f172a"))
+    c.setFont(font_bold, 9.2)
+    c.drawRightString(
+        x + w - 12.0,
+        top_y - 17.0,
+        shape_rtl(f"برنامه راهبردی آزمون: {exam_plan.get('exam_name', '')}"),
+    )
+
+    # Source pill on left
+    src_short = exam_plan.get("source_short") or ""
+    if src_short and src_short != "—":
+        src_rtl = shape_rtl(f"منبع: {src_short}")
+        sw = min(195.0, max(85.0, pdfmetrics.stringWidth(src_rtl, font_bold, 7.2) + 14.0))
+        c.setFillColor(colors.HexColor("#dbeafe"))
+        c.roundRect(x + 10.0, top_y - 20.5, sw, 15.0, 5, stroke=0, fill=1)
+        c.setFillColor(colors.HexColor("#1e40af"))
+        c.setFont(font_bold, 7.2)
+        c.drawCentredString(x + 10.0 + sw / 2.0, top_y - 15.5, src_rtl)
+
+    # Meta row: Phase + next exam date
+    my = top_y - header_strip_h - 11.5
+    c.setFillColor(colors.HexColor("#1e3a8a"))
+    c.setFont(font_bold, 7.8)
+    c.drawRightString(x + w - 12.0, my, shape_rtl(f"فاز مطالعاتی: {exam_plan.get('phase_title', '')}"))
+    c.setFillColor(colors.HexColor("#0f766e"))
+    c.setFont(font_bold, 7.7)
+    c.drawString(x + 12.0, my, shape_rtl(f"آزمون پیش‌رو: {exam_plan.get('next_exam_date', '')}"))
+
+    # Bullets
+    cy = my - 11.8
+    c.setFillColor(colors.HexColor("#334155"))
+    c.setFont(font_reg, 7.5)
+    for line in bullet_lines_all:
+        c.drawRightString(x + w - 14.0, cy, line)
+        cy -= 10.6
+
+    # Custom consultant note
+    if note_lines:
+        ny = cy - 2.5
+        nh = len(note_lines) * 10.8 + 4.5
+        c.setFillColor(colors.HexColor("#fff4c9"))
+        c.setStrokeColor(colors.HexColor("#f5de8a"))
+        c.setLineWidth(0.6)
+        c.roundRect(x + 10.0, ny - nh + 8.0, w - 20.0, nh, 5, stroke=1, fill=1)
+        c.setFillColor(colors.HexColor("#713f12"))
+        c.setFont(font_bold, 7.9)
+        ty = ny - 3.5
+        for line in note_lines:
+            c.drawRightString(x + w - 16.0, ty, line)
+            ty -= 11.5
+
+    return total_h
+
+
 def shape_rtl(text: str, use_persian_digits: bool = True) -> str:
     raw = str(text or "").strip()
     if not raw:
@@ -218,14 +591,26 @@ def wrap_rtl_lines(text: str, font_name: str, font_size: float, max_width: float
 def _session_mode_label(session) -> str:
     mode = getattr(session, "mode", "study") or "study"
     tests = int(getattr(session, "test_count", 0) or 0)
+    writtens = int(getattr(session, "written_count", 0) or 0)
     if mode == "test":
-        return f"حل تست ({to_persian_digits(tests)} تست)"
+        label = f"حل تست ({to_persian_digits(tests)} تست)"
+        if writtens > 0:
+            label += f" · {to_persian_digits(writtens)} تشریحی"
+        return label
     if mode == "written":
-        label = "حل تشریحی"
+        w_total = writtens if writtens > 0 else tests
+        label = f"حل تشریحی ({to_persian_digits(w_total)} سوال)" if w_total > 0 else "حل تشریحی"
+        if writtens > 0 and tests > 0:
+            label += f" · {to_persian_digits(tests)} تست"
+        return label
+    if mode == "video":
+        label = "ویدیو / کلاس"
     else:
         label = "مطالعهٔ درس‌نامه"
     if tests > 0:
         label += f" · {to_persian_digits(tests)} تست"
+    if writtens > 0:
+        label += f" · {to_persian_digits(writtens)} تشریحی"
     return label
 
 
@@ -239,7 +624,7 @@ def _session_palette(session):
 
 def _prepare_card(session, inner_width: float, font_reg: str, font_bold: str):
     title_lines = wrap_rtl_lines(session.subject or "درس بدون عنوان", font_bold, 8.5, inner_width, max_lines=4)
-    mode_text = shape_rtl(_session_mode_label(session))
+    mode_lines = wrap_rtl_lines(_session_mode_label(session), font_bold, 6.8, max(36.0, inner_width - 10.0), max_lines=2)
     time_text = format_duration_persian(getattr(session, "planned_minutes", 0))
     if getattr(session, "start_time", None) and getattr(session, "end_time", None):
         time_text += f" ({session.start_time.strftime('%H:%M')} تا {session.end_time.strftime('%H:%M')})"
@@ -250,16 +635,17 @@ def _prepare_card(session, inner_width: float, font_reg: str, font_bold: str):
     top_pad = 6.5
     bottom_pad = 6.5
     title_h = max(1, len(title_lines)) * 11.2
-    pill_h = 14.5
+    pill_h = 13.0 if len(mode_lines) <= 1 else (len(mode_lines) * 9.5 + 4.5)
     time_h = max(1, len(time_lines)) * 10.0
     note_h = (len(note_lines) * 9.8 + 3.0) if note_lines else 0.0
-    gaps = 3.5 + 3.5 + (2.5 if note_lines else 0.0)
+    gaps = 3.5 + 4.5 + (2.5 if note_lines else 0.0)
     total_h = top_pad + title_h + gaps + pill_h + time_h + note_h + bottom_pad
 
     return {
         "palette": _session_palette(session),
         "title_lines": title_lines,
-        "mode_text": mode_text,
+        "mode_lines": mode_lines,
+        "pill_h": pill_h,
         "time_lines": time_lines,
         "note_lines": note_lines,
         "height": total_h,
@@ -291,15 +677,21 @@ def _draw_card(c: canvas.Canvas, x: float, top_y: float, w: float, card: dict, f
         c.drawRightString(right_x, cursor_y, line)
         cursor_y -= 11.2
 
-    cursor_y += 1.5
-    # Mode & tests pill
-    pill_w = min(w - 16.0, max(38.0, pdfmetrics.stringWidth(card["mode_text"], font_bold, 7.3) + 12.0))
-    pill_y = cursor_y - 10.5
+    cursor_y += 2.0
+    # Mode & tests pill (wrapped safely inside card bounds)
+    mode_lines = card["mode_lines"]
+    pill_h = card["pill_h"]
+    max_line_w = max((pdfmetrics.stringWidth(ml, font_bold, 6.8) for ml in mode_lines), default=30.0)
+    pill_w = min(w - 15.0, max(38.0, max_line_w + 11.0))
+    pill_y = cursor_y - pill_h + 2.5
     c.setFillColor(colors.HexColor(pal["pill_bg"]))
-    c.roundRect(right_x - pill_w, pill_y, pill_w, 13.0, 4, stroke=0, fill=1)
+    c.roundRect(right_x - pill_w, pill_y, pill_w, pill_h, 4, stroke=0, fill=1)
     c.setFillColor(colors.HexColor(pal["pill_fg"]))
-    c.setFont(font_bold, 7.3)
-    c.drawRightString(right_x - 5.5, pill_y + 3.6, card["mode_text"])
+    c.setFont(font_bold, 6.8)
+    ml_y = pill_y + pill_h - 9.0
+    for ml in mode_lines:
+        c.drawRightString(right_x - 5.0, ml_y, ml)
+        ml_y -= 9.5
     cursor_y = pill_y - 10.5
 
     # Duration lines
@@ -325,8 +717,10 @@ def generate_weekly_plan_pdf(
     consultant_name: str,
     week_start: date,
     sessions,
+    exam_type: str = "",
+    exam_note: str = "",
 ) -> bytes:
-    """Render a landscape A4 Persian RTL weekly planner PDF with exact card colors and metadata."""
+    """Render a landscape A4 Persian RTL weekly planner PDF with exact card colors, analytics charts, Heyva timings, and exam strategic plan."""
     font_reg, font_bold = _ensure_fonts()
     page_w, page_h = landscape(A4)
     margin_x = 20.0
@@ -430,7 +824,20 @@ def generate_weekly_plan_pdf(
     c.setTitle(f"برنامه هفتگی {student_name}")
     c.setAuthor("آکادمی پایه")
 
-    total_pages = len(pages)
+    effective_exam = (exam_type or getattr(student, "target_exam", "") or "").strip().lower()
+    exam_plan = get_exam_strategic_plan(
+        effective_exam,
+        grade=(getattr(student, "grade", "") or "").strip(),
+        major=(getattr(student, "major", "") or "").strip(),
+        week_start=week_start,
+        custom_note=exam_note,
+    )
+    analytics = compute_weekly_analytics(sessions, student)
+    subjects_list = analytics["subjects"]
+    strategy_on_separate_page = len(subjects_list) > 6
+
+    # Compute exact total pages (weekly grid pages + analytics page + optional strategy page)
+    total_pages = len(pages) + 1 + (1 if strategy_on_separate_page else 0)
     for page_idx, page_slices in enumerate(pages, start=1):
         # Outer subtle page backdrop card header
         hdr_y = page_h - margin_top - header_h
@@ -534,17 +941,397 @@ def generate_weekly_plan_pdf(
                     curr_top -= card["height"] + 5.0
 
         # Footer
-        c.setFillColor(colors.HexColor("#64748b"))
-        c.setFont(font_reg, 7.8)
-        c.drawRightString(page_w - margin_x, margin_bottom, shape_rtl(generated_str))
-        c.drawString(
-            margin_x,
-            margin_bottom,
-            shape_rtl(f"صفحه {to_persian_digits(page_idx)} از {to_persian_digits(total_pages)}"),
-        )
+        _draw_page_footer(c, page_w, margin_x, margin_bottom, generated_str, page_idx, total_pages, font_reg)
+        c.showPage()
 
-        if page_idx < total_pages:
-            c.showPage()
+    # ============================================================
+    # PAGE 2: ANALYTICS CHARTS, QUESTION COUNTS & KONKOOR TIMINGS
+    # ============================================================
+    analytics_page_idx = len(pages) + 1
+    hdr_h_p2 = 52.0
+    hdr_y_p2 = _draw_analytics_header(
+        c,
+        page_w,
+        page_h,
+        margin_x,
+        margin_top,
+        usable_w,
+        hdr_h_p2,
+        logo_reader,
+        "تحلیل هوشمند برنامه هفتگی و آمار دروس",
+        student_meta_line,
+        week_range_text,
+        exam_plan.get("exam_name", "") if effective_exam else "",
+        font_reg,
+        font_bold,
+    )
+
+    # Row 1: 4 KPI Cards
+    kpi_h = 39.0
+    kpi_y = hdr_y_p2 - 7.0 - kpi_h
+    kpi_gap = 8.0
+    kpi_w = (usable_w - kpi_gap * 3) / 4.0
+    kpi_items = [
+        (
+            "مجموع زمان برنامه",
+            format_duration_persian(analytics["total_minutes"]) if analytics["total_minutes"] > 0 else "۰ دقیقه",
+            "#e4efff",
+            "#bfd6ff",
+            "#1e40af",
+        ),
+        (
+            "کل سوالات تستی",
+            f"{to_persian_digits(analytics['total_tests'])} سوال",
+            "#e3f7ec",
+            "#b7e4ca",
+            "#14532d",
+        ),
+        (
+            "کل سوالات تشریحی",
+            f"{to_persian_digits(analytics['total_written'])} سوال",
+            "#ffeadc",
+            "#f9cba8",
+            "#7c2d12",
+        ),
+        (
+            "میانگین زمان هر سوال در برنامه",
+            analytics["avg_time_display"],
+            "#efe7ff",
+            "#d6c2ff",
+            "#4c1d95",
+        ),
+    ]
+    for ki, (label, val, bg_hex, bd_hex, fg_hex) in enumerate(kpi_items):
+        kx = margin_x + (3 - ki) * (kpi_w + kpi_gap)
+        c.setFillColor(colors.HexColor(bg_hex))
+        c.setStrokeColor(colors.HexColor(bd_hex))
+        c.setLineWidth(0.75)
+        c.roundRect(kx, kpi_y, kpi_w, kpi_h, 8, stroke=1, fill=1)
+        c.setFillColor(colors.HexColor("#475569"))
+        c.setFont(font_reg, 7.5)
+        c.drawCentredString(kx + kpi_w / 2.0, kpi_y + kpi_h - 13.5, shape_rtl(label))
+        c.setFillColor(colors.HexColor(fg_hex))
+        c.setFont(font_bold, 10.0)
+        c.drawCentredString(kx + kpi_w / 2.0, kpi_y + 9.0, shape_rtl(val))
+
+    # Row 2: Two side-by-side vector donut chart cards
+    chart_h = 136.0
+    chart_top_y = kpi_y - 7.0
+    chart_y = chart_top_y - chart_h
+    chart_gap = 10.0
+    right_card_w = (usable_w - chart_gap) * 0.58
+    left_card_w = (usable_w - chart_gap) * 0.42
+    right_card_x = margin_x + left_card_w + chart_gap
+    left_card_x = margin_x
+
+    # Right Card: Subject Share Donut Chart
+    c.setFillColor(colors.white)
+    c.setStrokeColor(colors.HexColor("#dbe5f0"))
+    c.setLineWidth(0.9)
+    c.roundRect(right_card_x, chart_y, right_card_w, chart_h, 9, stroke=1, fill=1)
+    c.setFillColor(colors.HexColor("#0f172a"))
+    c.setFont(font_bold, 9.2)
+    c.drawRightString(right_card_x + right_card_w - 12.0, chart_top_y - 16.0, shape_rtl("سهم هر درس از کل برنامه هفتگی"))
+
+    # Group subjects > 6 into "سایر دروس" for crisp donut
+    if len(subjects_list) > 6:
+        top_slices = subjects_list[:5]
+        other_mins = sum(s["minutes"] for s in subjects_list[5:])
+        other_pct = (other_mins * 100.0 / analytics["total_minutes"]) if analytics["total_minutes"] > 0 else 0.0
+        legend_items = [
+            (s["subject"], s["minutes"], s["percent"], s["palette"]["accent"])
+            for s in top_slices
+        ] + [("سایر دروس", other_mins, other_pct, "#64748b")]
+    else:
+        legend_items = [
+            (s["subject"], s["minutes"], s["percent"], s["palette"]["accent"])
+            for s in subjects_list
+        ]
+
+    donut1_cx = right_card_x + 74.0
+    donut1_cy = chart_y + (chart_h - 16.0) / 2.0
+    _draw_donut_chart(
+        c,
+        donut1_cx,
+        donut1_cy,
+        outer_r=46.0,
+        inner_r=25.0,
+        segments=[(m, col) for _, m, _, col in legend_items],
+        center_top=_format_duration_short(analytics["total_minutes"]).replace(" ساعت", ""),
+        center_sub="کل برنامه" if analytics["total_minutes"] > 0 else "خالی",
+        font_reg=font_reg,
+        font_bold=font_bold,
+    )
+
+    # Legend on the right side of the card
+    leg_right = right_card_x + right_card_w - 14.0
+    leg_left = donut1_cx + 60.0
+    leg_y = chart_top_y - 31.0
+    if not legend_items:
+        c.setFillColor(colors.HexColor("#94a3b8"))
+        c.setFont(font_reg, 8.2)
+        c.drawRightString(leg_right, leg_y - 20.0, shape_rtl("هنوز درسی ثبت نشده است."))
+    else:
+        row_pitch = min(16.5, 98.0 / max(1, len(legend_items)))
+        full_bar_w = max(80.0, (leg_right - 13.0) - leg_left)
+        for s_name, s_mins, s_pct, col_hex in legend_items:
+            # Color swatch square
+            c.setFillColor(colors.HexColor(col_hex))
+            c.roundRect(leg_right - 8.0, leg_y - 1.5, 8.0, 8.0, 2, stroke=0, fill=1)
+            # Shortened subject name
+            display_name = s_name if len(s_name) <= 24 else (s_name[:23] + "…")
+            c.setFillColor(colors.HexColor("#1e293b"))
+            c.setFont(font_bold, 7.6)
+            c.drawRightString(leg_right - 12.5, leg_y, shape_rtl(display_name))
+            # Duration + percent on left of top row
+            c.setFillColor(colors.HexColor("#475569"))
+            c.setFont(font_reg, 7.0)
+            c.drawString(leg_left, leg_y, shape_rtl(f"{_format_pct_persian(s_pct)}  |  {_format_duration_short(s_mins)}"))
+            # Full-width thin progress bar cleanly underneath text row
+            bar_y = leg_y - 5.2
+            c.setFillColor(colors.HexColor("#f1f5f9"))
+            c.roundRect(leg_left, bar_y, full_bar_w, 2.8, 1.4, stroke=0, fill=1)
+            fill_w = max(2.0, full_bar_w * min(1.0, s_pct / 100.0)) if s_pct > 0 else 0.0
+            if fill_w > 0:
+                c.setFillColor(colors.HexColor(col_hex))
+                c.roundRect(leg_left + full_bar_w - fill_w, bar_y, fill_w, 2.8, 1.4, stroke=0, fill=1)
+            leg_y -= row_pitch
+
+    # Left Card: Video vs Non-Video Donut Chart
+    c.setFillColor(colors.white)
+    c.setStrokeColor(colors.HexColor("#dbe5f0"))
+    c.setLineWidth(0.9)
+    c.roundRect(left_card_x, chart_y, left_card_w, chart_h, 9, stroke=1, fill=1)
+    c.setFillColor(colors.HexColor("#0f172a"))
+    c.setFont(font_bold, 9.2)
+    c.drawRightString(left_card_x + left_card_w - 12.0, chart_top_y - 16.0, shape_rtl("نسبت ویدیو به غیر ویدیو در برنامه"))
+
+    donut2_cx = left_card_x + 68.0
+    donut2_cy = chart_y + (chart_h - 16.0) / 2.0
+    _draw_donut_chart(
+        c,
+        donut2_cx,
+        donut2_cy,
+        outer_r=44.0,
+        inner_r=24.0,
+        segments=[
+            (analytics["video_minutes"], "#8352ca"),
+            (analytics["non_video_minutes"], "#3475d1"),
+        ],
+        center_top=_format_pct_persian(analytics["video_pct"]),
+        center_sub="ویدیو",
+        font_reg=font_reg,
+        font_bold=font_bold,
+    )
+
+    info_x = donut2_cx + 58.0
+    info_right = left_card_x + left_card_w - 12.0
+    info_w = info_right - info_x
+
+    # Two summary badges: Video vs Non-Video
+    for idx_b, (title_b, pct_b, mins_b, bg_b, fg_b, dot_b) in enumerate((
+        ("ویدیو / کلاس", analytics["video_pct"], analytics["video_minutes"], "#efe7ff", "#4c1d95", "#8352ca"),
+        ("غیر ویدیویی", analytics["non_video_pct"], analytics["non_video_minutes"], "#e4efff", "#1e3a8a", "#3475d1"),
+    )):
+        by_b = chart_top_y - 50.0 - idx_b * 32.0
+        c.setFillColor(colors.HexColor(bg_b))
+        c.roundRect(info_x, by_b, info_w, 26.0, 6, stroke=0, fill=1)
+        c.setFillColor(colors.HexColor(dot_b))
+        c.circle(info_right - 9.0, by_b + 13.5, 3.6, stroke=0, fill=1)
+        c.setFillColor(colors.HexColor(fg_b))
+        c.setFont(font_bold, 8.0)
+        c.drawRightString(info_right - 16.5, by_b + 15.0, shape_rtl(title_b))
+        c.setFont(font_reg, 7.1)
+        c.drawRightString(info_right - 16.5, by_b + 5.2, shape_rtl(format_duration_persian(mins_b) if mins_b else "۰ دقیقه"))
+        c.setFont(font_bold, 9.2)
+        c.drawString(info_x + 8.0, by_b + 9.5, shape_rtl(_format_pct_persian(pct_b)))
+
+    # Sub-breakdown of non-video modes
+    mm = analytics["mode_minutes"]
+    sub_y = chart_y + 9.0
+    c.setFillColor(colors.HexColor("#f8fafc"))
+    c.setStrokeColor(colors.HexColor("#e2e8f0"))
+    c.setLineWidth(0.6)
+    c.roundRect(info_x, sub_y, info_w, 20.0, 5, stroke=1, fill=1)
+    c.setFillColor(colors.HexColor("#334155"))
+    c.setFont(font_reg, 6.7)
+    sub_line = (
+        f"تست: {_format_duration_short(mm['test'])}  |  "
+        f"تشریحی: {_format_duration_short(mm['written'])}  |  "
+        f"مطالعه: {_format_duration_short(mm['study'])}"
+    )
+    c.drawCentredString(info_x + info_w / 2.0, sub_y + 7.2, shape_rtl(sub_line))
+
+    # Row 3: Per-Subject Breakdown & Heyva Konkoor Standard Time Table
+    tbl_top_y = chart_y - 10.0
+    col_widths = [206.0, 134.0, 82.0, 82.0, 134.0, usable_w - (206.0 + 134.0 + 82.0 + 82.0 + 134.0)]
+    col_headers = [
+        "نام درس",
+        "سهم و زمان",
+        "سوالات تستی",
+        "سوالات تشریحی",
+        "زمان هر سوال در برنامه",
+        "زمان کنکور (سایت هیوا)",
+    ]
+    # Limit table rows on Page 2 cleanly; overflow subjects go on Page 3
+    p2_subjects = subjects_list[:10]
+    overflow_subjects = subjects_list[10:]
+    row_h = 17.5
+    tbl_title_h = 19.0
+    tbl_head_h = 19.0
+    tbl_body_h = max(1, len(p2_subjects)) * row_h
+    tbl_total_h = tbl_title_h + tbl_head_h + tbl_body_h + 14.0
+    tbl_bottom_y = tbl_top_y - tbl_total_h
+
+    c.setFillColor(colors.white)
+    c.setStrokeColor(colors.HexColor("#dbe5f0"))
+    c.setLineWidth(0.9)
+    c.roundRect(margin_x, tbl_bottom_y, usable_w, tbl_total_h, 9, stroke=1, fill=1)
+
+    c.setFillColor(colors.HexColor("#0f172a"))
+    c.setFont(font_bold, 9.0)
+    c.drawRightString(margin_x + usable_w - 12.0, tbl_top_y - 14.0, shape_rtl("تفکیک دروس: تعداد سوالات تستی و تشریحی و مقایسه با زمان استاندارد کنکور"))
+
+    # Column header band
+    th_y = tbl_top_y - tbl_title_h - tbl_head_h
+    c.setFillColor(colors.HexColor("#eef4ff"))
+    c.rect(margin_x + 0.8, th_y, usable_w - 1.6, tbl_head_h, stroke=0, fill=1)
+    curr_right = margin_x + usable_w
+    for cw, hlabel in zip(col_widths, col_headers):
+        cx_center = curr_right - cw / 2.0
+        c.setFillColor(colors.HexColor("#1e3a8a"))
+        c.setFont(font_bold, 7.6)
+        c.drawCentredString(cx_center, th_y + 7.0, shape_rtl(hlabel))
+        curr_right -= cw
+
+    # Data rows
+    ry = th_y
+    if not p2_subjects:
+        ry -= row_h
+        c.setFillColor(colors.HexColor("#94a3b8"))
+        c.setFont(font_reg, 8.2)
+        c.drawCentredString(margin_x + usable_w / 2.0, ry + 6.5, shape_rtl("هنوز درسی برای تحلیل در این هفته ثبت نشده است."))
+    else:
+        for r_idx, item in enumerate(p2_subjects):
+            ry -= row_h
+            if r_idx % 2 == 1:
+                c.setFillColor(colors.HexColor("#f8fafc"))
+                c.rect(margin_x + 0.8, ry, usable_w - 1.6, row_h, stroke=0, fill=1)
+            c.setStrokeColor(colors.HexColor("#e2e8f0"))
+            c.setLineWidth(0.45)
+            c.line(margin_x + 2.0, ry, margin_x + usable_w - 2.0, ry)
+
+            konkoor_info = item["konkoor"]
+            konkoor_txt = konkoor_info["display"] if konkoor_info else "عمومی / غیراختصاصی"
+            vals = [
+                item["subject"] if len(item["subject"]) <= 30 else item["subject"][:29] + "…",
+                f"{_format_pct_persian(item['percent'])} ({_format_duration_short(item['minutes'])})",
+                f"{to_persian_digits(item['test_count'])} تست" if item["test_count"] > 0 else "—",
+                f"{to_persian_digits(item['written_count'])} سوال" if item["written_count"] > 0 else "—",
+                item["planned_time_display"],
+                konkoor_txt,
+            ]
+            curr_right = margin_x + usable_w
+            for c_i, (cw, v_txt) in enumerate(zip(col_widths, vals)):
+                if c_i == 0:
+                    c.setFillColor(colors.HexColor(item["palette"]["accent"]))
+                    c.roundRect(curr_right - 13.0, ry + 6.5, 6.0, 6.0, 1.5, stroke=0, fill=1)
+                    c.setFillColor(colors.HexColor("#0f172a"))
+                    c.setFont(font_bold, 7.6)
+                    c.drawRightString(curr_right - 17.5, ry + 6.5, shape_rtl(v_txt))
+                elif c_i == 5 and konkoor_info:
+                    c.setFillColor(colors.HexColor("#0f766e"))
+                    c.setFont(font_bold, 7.3)
+                    c.drawCentredString(curr_right - cw / 2.0, ry + 6.5, shape_rtl(v_txt))
+                else:
+                    c.setFillColor(colors.HexColor("#334155"))
+                    c.setFont(font_reg if c_i in (2, 3) and v_txt == "—" else font_bold, 7.4)
+                    c.drawCentredString(curr_right - cw / 2.0, ry + 6.5, shape_rtl(v_txt))
+                curr_right -= cw
+
+    # Citation note inside table footer
+    c.setFillColor(colors.HexColor("#64748b"))
+    c.setFont(font_reg, 6.8)
+    c.drawRightString(
+        margin_x + usable_w - 10.0,
+        tbl_bottom_y + 4.5,
+        shape_rtl(f"منبع زمان استاندارد هر سوال در کنکور سراسری: سایت مشاوره تحصیلی {HEYVA_SOURCE_LABEL}"),
+    )
+
+    # Row 4: Exam Strategic Plan Card on Page 2 if space allows, otherwise Page 3
+    if not strategy_on_separate_page:
+        strat_top = tbl_bottom_y - 9.0
+        _draw_exam_strategy_card(c, margin_x, strat_top, usable_w, exam_plan, font_reg, font_bold)
+        _draw_page_footer(c, page_w, margin_x, margin_bottom, generated_str, analytics_page_idx, total_pages, font_reg)
+    else:
+        _draw_page_footer(c, page_w, margin_x, margin_bottom, generated_str, analytics_page_idx, total_pages, font_reg)
+        c.showPage()
+
+        # Page 3: Overflow subjects (if any) + Full Strategic Exam Plan
+        p3_idx = analytics_page_idx + 1
+        p3_hdr_y = _draw_analytics_header(
+            c,
+            page_w,
+            page_h,
+            margin_x,
+            margin_top,
+            usable_w,
+            hdr_h_p2,
+            logo_reader,
+            "ادامه آمار دروس و برنامه راهبردی آزمون",
+            student_meta_line,
+            week_range_text,
+            exam_plan.get("exam_name", "") if effective_exam else "",
+            font_reg,
+            font_bold,
+        )
+        curr_top = p3_hdr_y - 12.0
+        if overflow_subjects:
+            ov_h = 20.0 + 21.0 + len(overflow_subjects) * row_h + 12.0
+            ov_bot = curr_top - ov_h
+            c.setFillColor(colors.white)
+            c.setStrokeColor(colors.HexColor("#dbe5f0"))
+            c.roundRect(margin_x, ov_bot, usable_w, ov_h, 9, stroke=1, fill=1)
+            c.setFillColor(colors.HexColor("#0f172a"))
+            c.setFont(font_bold, 8.8)
+            c.drawRightString(margin_x + usable_w - 12.0, curr_top - 14.0, shape_rtl("ادامه تفکیک دروس هفته"))
+            th_y = curr_top - 20.0 - 21.0
+            c.setFillColor(colors.HexColor("#eef4ff"))
+            c.rect(margin_x + 0.8, th_y, usable_w - 1.6, 21.0, stroke=0, fill=1)
+            cr = margin_x + usable_w
+            for cw, hlabel in zip(col_widths, col_headers):
+                c.setFillColor(colors.HexColor("#1e3a8a"))
+                c.setFont(font_bold, 7.6)
+                c.drawCentredString(cr - cw / 2.0, th_y + 7.0, shape_rtl(hlabel))
+                cr -= cw
+            ry = th_y
+            for r_idx, item in enumerate(overflow_subjects):
+                ry -= row_h
+                if r_idx % 2 == 1:
+                    c.setFillColor(colors.HexColor("#f8fafc"))
+                    c.rect(margin_x + 0.8, ry, usable_w - 1.6, row_h, stroke=0, fill=1)
+                konkoor_info = item["konkoor"]
+                vals = [
+                    item["subject"],
+                    f"{_format_pct_persian(item['percent'])} ({_format_duration_short(item['minutes'])})",
+                    f"{to_persian_digits(item['test_count'])} تست" if item["test_count"] > 0 else "—",
+                    f"{to_persian_digits(item['written_count'])} سوال" if item["written_count"] > 0 else "—",
+                    item["planned_time_display"],
+                    konkoor_info["display"] if konkoor_info else "عمومی / غیراختصاصی",
+                ]
+                cr = margin_x + usable_w
+                for c_i, (cw, v_txt) in enumerate(zip(col_widths, vals)):
+                    c.setFillColor(colors.HexColor("#0f766e" if c_i == 5 and konkoor_info else "#334155"))
+                    c.setFont(font_bold if c_i in (0, 5) else font_reg, 7.4)
+                    if c_i == 0:
+                        c.drawRightString(cr - 14.0, ry + 6.5, shape_rtl(v_txt))
+                    else:
+                        c.drawCentredString(cr - cw / 2.0, ry + 6.5, shape_rtl(v_txt))
+                    cr -= cw
+            curr_top = ov_bot - 14.0
+
+        _draw_exam_strategy_card(c, margin_x, curr_top, usable_w, exam_plan, font_reg, font_bold)
+        _draw_page_footer(c, page_w, margin_x, margin_bottom, generated_str, p3_idx, total_pages, font_reg)
 
     c.save()
     return buffer.getvalue()

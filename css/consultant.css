@@ -743,7 +743,7 @@ body.payeh-sidebar-locked {
 /* Articles submitted by the signed-in consultant */
 .consultant-plan-button{padding:8px 12px;border:0;border-radius:9px;background:#e9f5ed;color:#176543;font:inherit;font-size:11px;font-weight:800;cursor:pointer}.consultant-plan-form{display:grid;grid-template-columns:repeat(3,minmax(110px,1fr));gap:10px;margin:0 0 14px;padding:15px;border:1px solid #e6eee8;border-radius:14px;background:#f8fbf8}.consultant-plan-form[hidden]{display:none}.consultant-plan-form label{display:grid;gap:5px;color:#666;font-size:10px}.consultant-plan-form input,.consultant-plan-form select{min-width:0;padding:9px;border:1px solid #dfe6e0;border-radius:8px;background:#fff;font:inherit;font-size:12px}.consultant-plan-form button{border:0;border-radius:9px;background:#226744;color:white;font:inherit;font-size:11px;font-weight:800;cursor:pointer}.consultant-plan-form [role=status]{grid-column:span 2;font-size:11px;color:#31724e;align-self:center}.plan-instructions{grid-column:span 3}@media(max-width:560px){.consultant-plan-form{grid-template-columns:1fr 1fr}}
 /* Dedicated weekly study planner */
-.consultant-planner{scroll-margin-top:24px}.planner-student-picker{display:grid;gap:8px;max-width:440px;margin:20px 0;color:#555;font-size:13px;font-weight:700}.planner-student-picker select{padding:13px 14px;border:1px solid #dce5de;border-radius:12px;background:#fff;font:inherit;font-weight:500}.planner-session-form{grid-template-columns:repeat(4,minmax(130px,1fr));gap:13px;padding:20px;background:#f7faf8}.planner-session-form label{font-size:12px}.planner-session-form input,.planner-session-form select{padding:12px;font-size:14px}.planner-session-form button{min-height:46px;padding:10px 18px;font-size:13px}.planner-session-form [role=status]{grid-column:span 3;font-size:13px}.planner-week-heading{display:flex;justify-content:space-between;align-items:center;margin:26px 0 12px;color:#34473a}.planner-week-heading strong{font-size:16px}.planner-week-heading span{font-size:12px;color:#858d87}.planner-week-grid{display:grid;grid-template-columns:repeat(7,minmax(195px,1fr));gap:12px;min-width:1420px}.planner-day{min-height:145px;padding:14px;border:1px solid #e7ece8;border-radius:16px;background:#fbfcfb}.planner-day h4{margin:0 0 12px;font-size:15px;color:#2f4838}.planner-day-empty{display:block;padding:12px 4px;color:#a0a6a1;font-size:12px}.planner-session-card{display:grid;gap:8px;margin:9px 0;padding:14px;border-radius:13px;background:var(--plan-color,#dff2e6);color:#29352d;line-height:1.7}.planner-session-time{font-size:14px;font-weight:800;color:#42574a;direction:ltr;text-align:right}.planner-session-card strong{font-size:17px}.planner-session-card>span:not(.planner-session-time){font-size:13px}.planner-session-card small{font-size:12px;color:#56615a}.planner-week-grid{overflow:visible}.planner-session-form .plan-instructions{grid-column:span 2}@media(max-width:850px){.planner-session-form{grid-template-columns:repeat(2,minmax(0,1fr))}.planner-session-form .plan-instructions{grid-column:span 2}}@media(max-width:560px){.planner-session-form{grid-template-columns:1fr}.planner-session-form .plan-instructions{grid-column:span 1}.planner-week-heading{align-items:flex-start;gap:8px;flex-direction:column}}
+.consultant-planner{scroll-margin-top:24px}.planner-student-picker{display:grid;gap:8px;max-width:440px;margin:20px 0;color:#555;font-size:13px;font-weight:700}.planner-student-picker select{padding:13px 14px;border:1px solid #dce5de;border-radius:12px;background:#fff;font:inherit;font-weight:500}.planner-session-form{grid-template-columns:repeat(4,minmax(130px,1fr));gap:13px;padding:20px;background:#f7faf8}.planner-session-form label{font-size:12px}.planner-session-form input,.planner-session-form select{padding:12px;font-size:14px}.planner-session-form button{min-height:46px;padding:10px 18px;font-size:13px}.planner-session-form [role=status]{grid-column:span 3;font-size:13px}.planner-week-heading{display:flex;justify-content:space-between;align-items:center;margin:26px 0 12px;color:#34473a}.planner-week-heading strong{font-size:16px}.planner-week-heading span{font-size:12px;color:#858d87}.planner-week-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:12px}.planner-day{min-width:0;overflow-wrap:anywhere;min-height:145px;padding:14px;border:1px solid #e7ece8;border-radius:16px;background:#fbfcfb}.planner-day h4{margin:0 0 12px;font-size:15px;color:#2f4838}.planner-day-empty{display:block;padding:12px 4px;color:#a0a6a1;font-size:12px}.planner-session-card{display:grid;gap:8px;margin:9px 0;padding:14px;border-radius:13px;background:var(--plan-color,#dff2e6);color:#29352d;line-height:1.7}.planner-session-time{font-size:14px;font-weight:800;color:#42574a;direction:ltr;text-align:right}.planner-session-card strong{font-size:17px}.planner-session-card>span:not(.planner-session-time){font-size:13px}.planner-session-card small{font-size:12px;color:#56615a}.planner-week-grid{overflow:visible}.planner-session-form .plan-instructions{grid-column:span 2}@media(max-width:850px){.planner-session-form{grid-template-columns:repeat(2,minmax(0,1fr))}.planner-session-form .plan-instructions{grid-column:span 2}}@media(max-width:560px){.planner-session-form{grid-template-columns:1fr}.planner-session-form .plan-instructions{grid-column:span 1}.planner-week-heading{align-items:flex-start;gap:8px;flex-direction:column}}
 /* Conversation inbox with selectable student chat rooms */
 .consultant-inbox{scroll-margin-top:22px}.chat-room-count{padding:7px 11px;border-radius:999px;background:#edf4ef;color:#31724e;font-size:11px;font-weight:800;white-space:nowrap}.consultant-chat-rooms{display:grid;gap:11px;margin-top:16px}.consultant-chat-room{display:flex;align-items:center;gap:14px;padding:15px 17px;border:1px solid #e5ebe7;border-radius:16px;background:#fff;transition:border-color .18s,background .18s,transform .18s}.consultant-chat-room:hover{transform:translateY(-1px);border-color:#a8cdb5;background:#fbfefc}.consultant-chat-room__avatar{display:grid;width:52px;height:52px;flex:0 0 52px;place-items:center;border-radius:50%;background:linear-gradient(135deg,#ddf1e4,#c6e5d1);color:#286444;font-size:20px;font-weight:800}.consultant-chat-room__detail{display:grid;min-width:0;flex:1;gap:4px}.consultant-chat-room__detail strong{overflow:hidden;color:#26352c;font-size:14px;text-overflow:ellipsis;white-space:nowrap}.consultant-chat-room__detail span{overflow:hidden;color:#78817a;font-size:11px;text-overflow:ellipsis;white-space:nowrap}.consultant-chat-room__detail small{color:#438064;font-size:11px}.consultant-chat-room__open{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:8px 15px;border-radius:11px;background:#216a47;color:#fff;text-decoration:none;font-size:12px;font-weight:800;white-space:nowrap}.consultant-chat-room__open:hover{background:#174f35}.consultant-chat-empty{margin:0;padding:20px;border:1px dashed #dce6df;border-radius:14px;background:#fafcfb;color:#7a847d;font-size:13px;line-height:1.9}@media(max-width:560px){.consultant-chat-room{gap:10px;padding:12px}.consultant-chat-room__avatar{width:44px;height:44px;flex-basis:44px;font-size:17px}.consultant-chat-room__open{min-height:38px;padding:7px 10px;font-size:11px}}
 .consultant-manager-chat-room{display:flex;align-items:center;gap:13px;margin:14px 0 20px;padding:14px 16px;border:1px solid #d8e9dd;border-radius:15px;background:#f6fbf7}.consultant-manager-chat-room__avatar{display:grid;width:46px;height:46px;flex:0 0 46px;place-items:center;border-radius:50%;background:#d9efe0;color:#236343;font-size:18px;font-weight:800}.consultant-manager-chat-room>div{display:grid;min-width:0;flex:1;gap:4px}.consultant-manager-chat-room strong{font-size:13px;color:#2d4535}.consultant-manager-chat-room small{font-size:11px;color:#75827a}.consultant-manager-chat-room button,.consultant-manager-chat-room a{padding:10px 14px;border:0;border-radius:10px;background:#216a47;color:#fff;text-decoration:none;font:inherit;font-size:11px;font-weight:800;cursor:pointer}.consultant-manager-chat-room [hidden]{display:none}@media(max-width:560px){.consultant-manager-chat-room{gap:9px;padding:11px}.consultant-manager-chat-room__avatar{width:40px;height:40px;flex-basis:40px}.consultant-manager-chat-room button,.consultant-manager-chat-room a{padding:9px;font-size:10px}}
@@ -3924,4 +3924,129 @@ body.payeh-sidebar-locked {
 .week-pdf-btn:disabled {
     opacity: 0.65;
     cursor: wait;
+}
+
+/* PDF Exam Selection Modal */
+.pdf-export-modal {
+    max-width: 600px;
+}
+
+.pdf-export-modal-body {
+    padding: 18px 22px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.pdf-exam-choices {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+.pdf-exam-chip {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1.5px solid #dbe5f0;
+    background: #f8fafc;
+    color: #0f172a;
+    cursor: pointer;
+    text-align: right;
+    font: inherit;
+    transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.pdf-exam-chip strong {
+    font-size: 13.5px;
+    font-weight: 800;
+}
+
+.pdf-exam-chip small {
+    font-size: 11.5px;
+    color: #64748b;
+}
+
+.pdf-exam-chip:hover {
+    border-color: #93c5fd;
+    background: #eff6ff;
+}
+
+.pdf-exam-chip.is-active {
+    border-color: #0b3dff;
+    background: #eaf1ff;
+    color: #0834d6;
+    box-shadow: 0 0 0 3px rgba(11, 61, 255, 0.12);
+}
+
+.pdf-exam-preview {
+    background: #f8fafc;
+    border: 1px solid #dbe5f0;
+    border-radius: 12px;
+    padding: 12px 14px;
+}
+
+.pdf-exam-preview-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.pdf-exam-preview-head strong {
+    font-size: 13px;
+    color: #0f172a;
+}
+
+.pdf-exam-date-pill {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: #0f766e;
+    background: #e3f7ec;
+    border-radius: 999px;
+    padding: 3px 10px;
+}
+
+.pdf-exam-bullets {
+    margin: 0;
+    padding-right: 18px;
+    font-size: 12px;
+    line-height: 1.75;
+    color: #334155;
+}
+
+.pdf-exam-note-label {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: 12.5px;
+    font-weight: 700;
+    color: #1e293b;
+}
+
+.pdf-exam-note-label textarea {
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    padding: 10px 12px;
+    font: inherit;
+    font-weight: 400;
+    resize: vertical;
+}
+
+.pdf-export-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+    margin-top: 4px;
+}
+
+@media (max-width: 560px) {
+    .pdf-exam-choices {
+        grid-template-columns: 1fr;
+    }
 }

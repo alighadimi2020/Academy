@@ -9,6 +9,12 @@
         if (weekStart) {
             params.set("week_start", String(weekStart));
         }
+        if (options.exam) {
+            params.set("exam", String(options.exam));
+        }
+        if (options.examNote) {
+            params.set("exam_note", String(options.examNote).slice(0, 400));
+        }
         params.set("_t", String(Date.now()));
 
         const originalHtml = button ? button.innerHTML : "";

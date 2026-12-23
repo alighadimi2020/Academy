@@ -2437,13 +2437,24 @@ const initStudentApp = async () => {
 
                             const modeBadge = document.createElement("span");
                             modeBadge.className = "study-session__mode-badge";
-                            modeBadge.textContent = item.mode === "test" 
-                                ? `حل تست (${fa.format(item.test_count || 0)} تست)`
-                                : item.mode === "written" 
-                                    ? "حل تشریحی" 
-                                    : "مطالعهٔ درس‌نامه";
-
-                            if (item.mode !== "test" && item.test_count) modeBadge.textContent += ` · ${fa.format(item.test_count)} تست`;
+                            const wCount = Number(item.written_count || 0);
+                            const tCount = Number(item.test_count || 0);
+                            if (item.mode === "test") {
+                                modeBadge.textContent = `حل تست (${fa.format(tCount)} تست)`;
+                                if (wCount > 0) modeBadge.textContent += ` · ${fa.format(wCount)} تشریحی`;
+                            } else if (item.mode === "written") {
+                                const wShow = wCount > 0 ? wCount : tCount;
+                                modeBadge.textContent = wShow > 0 ? `حل تشریحی (${fa.format(wShow)} سوال)` : "حل تشریحی";
+                                if (wCount > 0 && tCount > 0) modeBadge.textContent += ` · ${fa.format(tCount)} تست`;
+                            } else if (item.mode === "video") {
+                                modeBadge.textContent = "ویدیو / کلاس";
+                                if (tCount > 0) modeBadge.textContent += ` · ${fa.format(tCount)} تست`;
+                                if (wCount > 0) modeBadge.textContent += ` · ${fa.format(wCount)} تشریحی`;
+                            } else {
+                                modeBadge.textContent = "مطالعهٔ درس‌نامه";
+                                if (tCount > 0) modeBadge.textContent += ` · ${fa.format(tCount)} تست`;
+                                if (wCount > 0) modeBadge.textContent += ` · ${fa.format(wCount)} تشریحی`;
+                            }
                             headRow.append(title, modeBadge);
 
                             // Row 2: Required Time badge (زمان مورد نیاز)
